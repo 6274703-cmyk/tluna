@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.6
+// @version      3.7
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -267,7 +267,7 @@ function buildUI(){
     root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
   initTheme();
-  initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();shuffleCopy();
+  initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();watchSuccess();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
 
@@ -769,6 +769,7 @@ async function fillForm(){
     }
 
     applyPersonal(todo);watchSteps();
+    lastComplaint=values();
     status(todo.length?'info':'good',
       (todo.length?mc('filledTodo'):mc('filledOk'))+mc('nextSteps'),todo);
   }catch(e){status('err','המילוי נעצר: '+e.message);log(e);}
@@ -931,6 +932,22 @@ function journal(){const log=GM_getValue('log',[]);
 /* מספר הבקשה שמופיע בראש הטופס ("מספר בקשה: 459735") */
 function readRequestId(){const m=(document.body?.innerText||'').match(/מספר\s*בקשה\s*:?\s*(\d{4,})/);return m?m[1]:'';}
 function watchRequestId(){setInterval(()=>{const id=readRequestId();if(id&&!$('ref').dataset.touched&&$('ref').value!==id)$('ref').value=id;},2000);}
+/* שמירה אוטומטית ביומן ברגע שמגיעים למסך "נשלח בהצלחה" */
+let lastComplaint=null;
+function isSuccessPage(){return /gbxid=success/.test(location.search)||/נשלח(ה)?\s*בהצלחה/.test(document.body?.innerText||'');}
+function watchSuccess(){let handled=false;
+  setInterval(()=>{
+    if(!isSuccessPage()){handled=false;return;}
+    if(handled)return;handled=true;
+    const ref=readRequestId();if(!ref)return;
+    const log=GM_getValue('log',[]);
+    if(log.some(x=>x.ref===ref)){$('ref').value=ref;return;}   // כבר נשמר
+    const base=lastComplaint||{type:curType,date:$('date')?.value.split('-').reverse().join('/'),time:$('time')?.value,line:$('line')?.value.trim(),stop:$('stopq')?.value.trim(),operator:'',dep:'',delay:0,text:''};
+    log.push({...base,ref,saved:new Date().toISOString()});
+    GM_setValue('log',log);journal();if($('ref'))$('ref').value=ref;
+    status('good',`${mc('saved')} · בקשה ${ref} · תלונה מספר ${log.length}`);
+    celebrate(log.length);lastComplaint=null;
+  },1500);}
 const MILESTONES={
   10:  ['🥉','10 תלונות. בקצב הזה הנהגים יתחילו לזהות אותך בתחנה... אם יעצרו בה.'],
   20:  ['🥈','תלונה עשרים. משרד התחבורה כבר פתח לך תיקייה. קטנה, בינתיים.'],
