@@ -1,0 +1,596 @@
+// ==UserScript==
+// @name         תלונה לתחבורה ציבורית
+// @namespace    tluna
+// @version      2.3
+// @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
+// @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      open-bus-stride-api.hasadna.org.il
+// @run-at       document-start
+// @noframes
+// @updateURL    https://raw.githubusercontent.com/6274703-cmyk/tluna/main/tluna.user.js
+// @downloadURL  https://raw.githubusercontent.com/6274703-cmyk/tluna/main/tluna.user.js
+// @homepageURL  https://github.com/6274703-cmyk/tluna
+// ==/UserScript==
+
+(function(){
+'use strict';
+const W = unsafeWindow;
+const FORM_VERSION = '/58/';
+const log = (...a) => console.log('[AutoFill]', ...a);
+
+/* ============================================================
+   1. לכידת רשימת היישובים מהתשובה שהדף עצמו טוען (בלי פניות משלנו)
+   ============================================================ */
+function saveCities(data){
+  if(!Array.isArray(data)||data.length<100||!data[0]?.city_code)return;
+  const list=data.map(c=>[String(c.city_code),String(c.city_name_he).trim()]).sort((a,b)=>a[1].localeCompare(b[1],'he'));
+  const old=GM_getValue('cities');
+  if(!old||old.length!==list.length){GM_setValue('cities',list);log('נשמרה רשימת יישובים:',list.length);}
+  CITIES=list;fillCityList();
+}
+(function hookCityList(){
+  try{
+    const XP=W.XMLHttpRequest.prototype, open=XP.open, send=XP.send;
+    XP.open=function(m,u){this.__tl=String(u);return open.apply(this,arguments);};
+    XP.send=function(){
+      if(this.__tl&&this.__tl.includes('govLists/City'))
+        this.addEventListener('load',()=>{try{saveCities(JSON.parse(this.responseText).data);}catch{}});
+      return send.apply(this,arguments);
+    };
+    const f=W.fetch;
+    W.fetch=function(u){const p=f.apply(this,arguments);
+      if(String(u&&u.url||u).includes('govLists/City'))p.then(r=>r.clone().json()).then(j=>saveCities(j.data)).catch(()=>{});
+      return p;};
+  }catch(e){log('hook failed',e);}
+})();
+let CITIES=GM_getValue('cities')||[];
+
+/* ============================================================
+   2. ממשק
+   ============================================================ */
+const ICON_BUS='<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 11h16M8 17v2.5M16 17v2.5"/><circle cx="8" cy="14" r=".9" fill="currentColor"/><circle cx="16" cy="14" r=".9" fill="currentColor"/></svg>';
+const CSS=`
+:host{all:initial}
+*{box-sizing:border-box;font-family:"Rubik","Segoe UI","Arial Hebrew",Arial,sans-serif}
+#fab{position:fixed;bottom:22px;left:22px;width:60px;height:60px;border-radius:50%;border:none;cursor:pointer;z-index:2147483646;
+  background:linear-gradient(135deg,#14b8a6,#0f766e);color:#fff;box-shadow:0 10px 25px rgba(15,118,110,.45);display:grid;place-items:center;transition:transform .2s}
+#fab:hover{transform:scale(1.07)}
+#panel{position:fixed;top:14px;left:14px;bottom:14px;width:380px;z-index:2147483647;direction:rtl;display:flex;flex-direction:column;
+  background:#f8fafc;color:#0f172a;border-radius:20px;overflow:hidden;box-shadow:0 25px 60px rgba(2,6,23,.28),0 0 0 1px rgba(15,23,42,.06);
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s;font-size:14px;line-height:1.5}
+#panel.hidden{transform:translateX(-110%);opacity:0;pointer-events:none}
+header{background:linear-gradient(135deg,#0f766e 0%,#115e59 55%,#134e4a 100%);color:#fff;padding:16px 18px 0}
+.top{display:flex;align-items:center;gap:10px}
+.top .logo{width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.16);display:grid;place-items:center}
+.top h1{font-size:17px;font-weight:700;margin:0;flex:1}
+.top small{display:block;font-size:12px;font-weight:400;opacity:.8}
+.x{background:rgba(255,255,255,.14);border:none;color:#fff;width:32px;height:32px;border-radius:10px;cursor:pointer;font-size:18px}
+.tabs{display:flex;gap:4px;margin-top:14px}
+.tab{flex:1;background:none;border:none;color:rgba(255,255,255,.75);padding:10px 4px 12px;cursor:pointer;font-size:14px;font-weight:600;border-bottom:3px solid transparent}
+.tab.on{color:#fff;border-bottom-color:#fbbf24}
+main{flex:1;overflow:auto;padding:16px}
+.page{display:none}.page.on{display:block}
+.card{background:#fff;border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+.card h3{margin:0 0 10px;font-size:13px;color:#475569;font-weight:600;letter-spacing:.2px}
+label{display:block;font-size:12.5px;color:#475569;font-weight:500;margin-bottom:10px}
+input,select,textarea{width:100%;margin-top:4px;padding:9px 11px;border:1.5px solid #e2e8f0;border-radius:11px;background:#fff;font-size:14px;color:#0f172a;outline:none;transition:border .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{border-color:#14b8a6;box-shadow:0 0 0 3px rgba(20,184,166,.15)}
+textarea{resize:vertical;min-height:110px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1.5px solid #e2e8f0;background:#fff;border-radius:999px;padding:6px 12px;cursor:pointer;font-size:13px;color:#334155;transition:all .15s}
+.chip.on{background:#0f766e;border-color:#0f766e;color:#fff}
+.seg{display:flex;background:#f1f5f9;border-radius:12px;padding:3px;margin-top:4px}
+.seg button{flex:1;border:none;background:none;padding:8px;border-radius:9px;cursor:pointer;font-size:14px;color:#475569}
+.seg button.on{background:#fff;color:#0f766e;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.btn{border:none;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:600;cursor:pointer;transition:filter .15s,transform .05s}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:linear-gradient(135deg,#14b8a6,#0f766e);color:#fff;width:100%;font-size:15px;padding:13px;box-shadow:0 6px 16px rgba(15,118,110,.3)}
+.btn.soft{background:#ccfbf1;color:#115e59}
+.btn.ghost{background:#f1f5f9;color:#334155}
+.btn.danger{background:#fee2e2;color:#b91c1c}
+.btn:hover{filter:brightness(1.05)}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.hint{font-size:12px;color:#64748b;margin-top:-4px;margin-bottom:8px}
+.ok{color:#059669}.bad{color:#dc2626}
+#status{display:none;border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:13.5px;white-space:pre-wrap}
+#status.info{display:block;background:#e0f2fe;color:#075985}
+#status.good{display:block;background:#dcfce7;color:#166534}
+#status.err{display:block;background:#fee2e2;color:#991b1b}
+#status .todo{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#status .todo span{background:rgba(255,255,255,.7);border-radius:999px;padding:3px 10px;font-size:12.5px}
+.hint a{color:#0f766e;font-weight:600}
+#rideInfo{margin-top:6px;margin-bottom:10px;font-size:12.5px;color:#0f766e;white-space:pre-wrap}
+.pick{display:block;width:100%;text-align:right;background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;padding:9px 12px;margin-bottom:6px;cursor:pointer;font-size:13px;color:#0f172a}
+.pick:hover{border-color:#14b8a6;background:#f0fdfa}
+.pick b{color:#0f766e}
+.pick small{display:block;color:#64748b}
+.entry{border-right:3px solid #14b8a6;padding:6px 10px;margin-bottom:8px;background:#f8fafc;border-radius:8px;font-size:13px}
+.entry small{color:#64748b}
+.warn{background:#fef3c7;color:#92400e;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:13px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:s 0.8s linear infinite;vertical-align:-2px;margin-left:6px}
+@keyframes s{to{transform:rotate(360deg)}}
+.switch{display:flex;align-items:center;gap:8px;font-size:13px;color:#334155;cursor:pointer;margin:4px 0 10px}
+.switch input{width:auto;margin:0;accent-color:#0f766e;transform:scale(1.2)}
+#cnt{float:left;font-weight:400}
+`;
+const HTML=`
+<button id="fab" title="תלונה לתחבורה ציבורית">${ICON_BUS}</button>
+<div id="panel" class="hidden">
+  <header>
+    <div class="top"><div class="logo">${ICON_BUS}</div>
+      <h1>תלונה לתחבורה ציבורית<small id="who">מילוי אוטומטי של הטופס</small></h1>
+      <button class="x" id="close" title="סגור">×</button></div>
+    <div class="tabs"><button class="tab on" data-p="p1">תלונה</button><button class="tab" data-p="p2">פרטים אישיים</button><button class="tab" data-p="p3">יומן</button></div>
+  </header>
+  <main>
+    <div id="ver" class="warn" hidden></div>
+    <div id="status"></div>
+    <div id="picker"></div>
+
+    <section class="page on" id="p1">
+      <div class="card"><h3>✍ ספר במילים שלך</h3>
+        <textarea id="free" style="min-height:70px" placeholder="למשל: אתמול ב-8 וחצי בבוקר קו 36 לא עצר בתחנה 22920"></textarea>
+        <div class="hint" id="parsed" style="margin-top:6px"></div></div>
+      <div class="card"><h3>מה קרה?</h3><div class="chips" id="types"></div></div>
+      <div class="card"><h3>מתי ואיפה</h3>
+        <div class="grid"><label>מספר קו<input id="line" inputmode="numeric" placeholder="למשל 36"></label><label>מספר תחנה<input id="stopq" inputmode="numeric" placeholder="5 ספרות"></label></div>
+        <label>תאריך<input id="date" type="date"></label>
+        <label>השעה שאני יודע<div class="seg" id="mode"><button data-m="event">שעת האירוע בתחנה</button><button data-m="dep">שעת יציאה מהמוצא</button></div></label>
+        <label id="timeLbl">שעת האירוע<input id="time" type="time"></label>
+        <button class="btn soft" id="sched" style="width:100%">🗓 חפש שוב בלוח הזמנים</button>
+        <label style="margin-top:10px">נסיעה<select id="ride"><option value="">— הזנה ידנית (בלי נסיעה מלוח הזמנים) —</option></select></label>
+        <div class="hint" id="rideInfo"></div>
+        <label class="switch"><input type="checkbox" id="autoSiri"> לבדוק מיקום בפועל ברקע (שעה מדויקת ומספר רכב)</label>
+        <button class="btn ghost" id="find" style="width:100%">📡 בדוק מיקום בפועל עכשיו</button>
+      </div>
+      <div class="card"><h3>תוכן הפנייה <span id="cnt"></span></h3>
+        <div class="seg" id="style" style="margin:0 0 8px"><button data-s="short">קצר</button><button data-s="long">מפורט</button><button data-s="mine">הטקסט שלי</button></div>
+        <textarea id="text"></textarea>
+        <div class="hint" id="edited" hidden>ערכת את הנוסח ידנית. <a href="#" id="redraft">נסח מחדש</a></div></div>
+      <button class="btn primary" id="fill">מלא את הטופס</button>
+      <div class="card" style="margin-top:12px"><h3>אחרי השליחה</h3>
+        <div class="row"><input id="ref" placeholder="מספר פנייה"><button class="btn ghost" id="log" style="flex:0 0 auto">שמור ביומן</button></div></div>
+    </section>
+
+    <section class="page" id="p2">
+      <div class="card"><h3>פרופיל</h3>
+        <div class="row"><select id="prof"></select><button class="btn ghost" id="newProf" style="flex:0 0 auto">+ חדש</button></div>
+      </div>
+      <div class="card"><h3>פרטים</h3>
+        <div class="grid"><label>שם פרטי<input id="firstName"></label><label>שם משפחה<input id="lastName"></label></div>
+        <label>תעודת זהות<input id="idnum" inputmode="numeric" maxlength="9"></label><div class="hint" id="idok"></div>
+        <label>מגדר<div class="seg" id="gender"><button data-g="1">זכר</button><button data-g="2">נקבה</button></div></label>
+        <label>טלפון נייד<input id="phone" inputmode="tel" placeholder="05X-XXXXXXX"></label>
+        <label>דואר אלקטרוני<input id="email" type="email" dir="ltr"></label>
+        <label>יישוב מגורים<input id="city" list="cities" placeholder="התחל להקליד..."></label><div class="hint" id="cityok"></div>
+        <datalist id="cities"></datalist>
+        <label class="switch"><input type="checkbox" id="remember"> לשמור את הפרופיל במחשב הזה</label>
+        <div class="row"><button class="btn soft" id="saveProf">שמור</button><button class="btn danger" id="delProf">מחק פרופיל</button></div>
+      </div>
+    </section>
+
+    <section class="page" id="p3">
+      <div class="card"><div class="row"><h3 style="margin:0">פניות שנשלחו</h3><button class="btn ghost" id="export" style="flex:0 0 auto">ייצוא CSV</button></div></div>
+      <div class="card" id="journal"></div>
+    </section>
+  </main>
+</div>`;
+
+let root,$;
+function buildUI(){
+  const host=document.createElement('div');
+  root=host.attachShadow({mode:'open'});
+  root.innerHTML=`<style>${CSS}</style>${HTML}`;
+  document.documentElement.append(host);
+  $=id=>root.getElementById(id);
+  const toggle=open=>{$('panel').classList.toggle('hidden',!open);$('fab').style.display=open?'none':'grid';GM_setValue('open',open);};
+  $('fab').onclick=()=>toggle(true);$('close').onclick=()=>toggle(false);
+  toggle(GM_getValue('open',true));
+  root.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+    root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+    root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
+  initComplaint();initProfiles();journal();fillCityList();checkVersion();
+}
+
+/* ---------- הודעות ---------- */
+function status(kind,msg,todo=[]){
+  const s=$('status');s.className=kind;s.innerHTML='';
+  const t=document.createElement('div');t.textContent=msg;s.append(t);
+  if(kind==='info'&&/\.\.\.$/.test(msg)){const sp=document.createElement('span');sp.className='spin';t.prepend(sp);}
+  if(todo.length){const box=document.createElement('div');box.className='todo';
+    todo.forEach(x=>{const c=document.createElement('span');c.textContent='✎ '+x;box.append(c);});s.append(box);}
+}
+
+/* ============================================================
+   3. תלונה
+   ============================================================ */
+const TYPES={
+  'לא הגיע': {code:'3',text:'אי הגעה',        phrase:'האוטובוס לא הגיע.'},
+  'לא עצר':  {code:'8',text:'אי עצירה בתחנה', phrase:'האוטובוס לא עצר בתחנה.'},
+  'איחור':   {code:'2',text:'הקדמה/ איחור',   phrase:'האוטובוס איחר.'},
+  'הקדמה':   {code:'2',text:'הקדמה/ איחור',   phrase:'האוטובוס הקדים.'},
+  'עומס':    {code:'4',text:'עומס נוסעים',    phrase:'האוטובוס היה עמוס ולא ניתן היה לעלות.'},
+};
+let curType='לא הגיע', rides=[], mode=GM_getValue('mode','event'), style=GM_getValue('style','short'), edited=false;
+const ride=()=>rides[$('ride').value];
+function initComplaint(){
+  $('types').replaceChildren(...Object.keys(TYPES).map(k=>{const b=document.createElement('button');b.className='chip'+(k===curType?' on':'');b.textContent=k;
+    b.onclick=()=>{curType=k;root.querySelectorAll('#types .chip').forEach(c=>c.classList.toggle('on',c===b));draft();};return b;}));
+  const now=new Date();$('date').value=now.toLocaleDateString('en-CA');$('time').value=now.toTimeString().slice(0,5);
+  root.querySelectorAll('#mode button').forEach(b=>b.onclick=()=>{setMode(b.dataset.m);clearRides();autoSchedule();});
+  root.querySelectorAll('#style button').forEach(b=>b.onclick=()=>{style=b.dataset.s;GM_setValue('style',style);renderStyle();edited=false;draft();});
+  for(const id of ['line','stopq','date','time'])$(id).onchange=()=>{clearRides();autoSchedule();};
+  for(const id of ['line','stopq'])$(id).oninput=()=>autoSchedule();
+  $('autoSiri').checked=GM_getValue('autoSiri',true);
+  $('autoSiri').onchange=()=>{GM_setValue('autoSiri',$('autoSiri').checked);if($('autoSiri').checked)maybeSiri();};
+  let ft;$('free').oninput=()=>{clearTimeout(ft);ft=setTimeout(applyFree,600);};
+  $('ride').onchange=()=>{rideInfo();draft();maybeSiri();};
+  $('text').oninput=()=>{edited=true;$('edited').hidden=false;count();};
+  $('redraft').onclick=e=>{e.preventDefault();edited=false;draft();};
+  $('sched').onclick=schedule;$('find').onclick=()=>{const r=ride();if(r)r.siri=null;siriCheck(false);};$('fill').onclick=fillForm;
+  $('log').onclick=saveLog;$('export').onclick=exportCSV;
+  renderMode();renderStyle();draft();
+}
+function setMode(m){mode=m;GM_setValue('mode',mode);renderMode();}
+function setType(k){curType=k;root.querySelectorAll('#types .chip').forEach(c=>c.classList.toggle('on',c.textContent===k));}
+function renderMode(){root.querySelectorAll('#mode button').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));
+  $('timeLbl').firstChild.textContent=mode==='dep'?'שעת היציאה מתחנת המוצא':'שעת האירוע';}
+function renderStyle(){root.querySelectorAll('#style button').forEach(b=>b.classList.toggle('on',b.dataset.s===style));}
+function clearRides(){rides=[];$('ride').replaceChildren(new Option('— הזנה ידנית (בלי נסיעה מלוח הזמנים) —',''));rideInfo();draft();}
+
+/* שעת האירוע שנכנסת לטופס: לפי שעת יציאה -> ההגעה המשוערת לתחנה */
+function eventTime(){const r=ride();
+  if(r)return mode==='dep'||!$('time').value?hhmm(r.arr):$('time').value;
+  return $('time').value;}
+function values(){const r=ride();
+  return {type:curType,date:$('date').value.split('-').reverse().join('/'),time:eventTime(),
+    operator:r?.op||'',line:$('line').value.trim(),stop:$('stopq').value.trim(),
+    dep:r?hhmm(r.dep):(mode==='dep'?$('time').value:''),text:$('text').value};}
+function rideInfo(){const r=ride();
+  if(!r){$('rideInfo').textContent=mode==='dep'&&$('time').value?'בלי נסיעה מלוח הזמנים, שעת האירוע תהיה שעת היציאה שהזנת. מומלץ לחפש בלוח הזמנים.':'';return;}
+  let t=`${r.op} · מ${r.origin} ל${r.dest}\nיציאה מהמוצא ${hhmm(r.dep)} ← הגעה משוערת לתחנה ${hhmm(r.arr)}`;
+  if(r.siri?.vehicle)t+=`\n📡 רכב ${r.siri.vehicle} נצפה ליד התחנה ב-${r.siri.near} (${r.siri.dist} מ')`;
+  else if(r.siri?.none)t+='\n📡 הנסיעה לא נצפתה ליד התחנה בנתוני Open Bus';
+  else if(r.siri?.nodata)t+='\n📡 אין נתוני מיקום לשעה הזו';
+  else if(r.checking)t+='\n📡 בודק מיקום בפועל ברקע...';
+  $('rideInfo').textContent=t;}
+function draft(){
+  if(edited)return count();
+  const r=ride(), v=values(), ph=TYPES[curType].phrase;
+  if(style==='mine'){$('text').value=clean($('free').value.trim())||ph;$('edited').hidden=true;return count();}
+  const late=curType==='איחור'&&freeInfo.delay?`האוטובוס איחר בכ-${freeInfo.delay} דקות.`:ph;
+  if(style==='short'){$('text').value=late;$('edited').hidden=true;return count();}
+  let t=`בתאריך ${v.date}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
+  if(r)t+=`\nלפי לוח הזמנים, הנסיעה שיצאה מ${r.origin} בשעה ${hhmm(r.dep)} הייתה אמורה להגיע לתחנה בשעה ${hhmm(r.arr)}.`;
+  else if(v.time)t+=`\nשעת האירוע: ${v.time}.`;
+  if(r?.siri?.vehicle)t+=`\nלפי נתוני SIRI (Open Bus), רכב ${r.siri.vehicle} נצפה כ-${r.siri.dist} מ' מהתחנה בשעה ${r.siri.near}.`;
+  else if(r?.siri?.none)t+=`\nבנתוני SIRI (Open Bus) לא נמצא תיעוד של נסיעה זו בסביבת התחנה.`;
+  t+=`\nאבקש לבדוק את האירוע ולקבל מענה.`;
+  $('text').value=t;$('edited').hidden=true;count();}
+function count(){const n=$('text').value.length;$('cnt').textContent=`${n}/400`;$('cnt').className=n>400?'bad':'';}
+
+
+/* ============================================================
+   מלל חופשי: הבנת התיאור לפי מילות מפתח ומספרים
+   ============================================================ */
+let freeInfo={};
+const DAYS=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+const ymd=d=>d.toLocaleDateString('en-CA');
+function parseFree(txt){
+  let t=' '+String(txt).replace(/[״"]/g,'"').replace(/[׳']/g,"'").replace(/\s+/g,' ')+' ';
+  const out={}, today=new Date();
+  // סוג אירוע
+  const TYPE_WORDS=[
+    ['לא עצר',/לא\s*עצר|דילג|עבר\s*(על\s*פני|בלי\s*לעצור)|חלף|לא\s*פתח|לא\s*עוצר/],
+    ['עומס',/עמוס|מלא\s*לגמרי|לא\s*(הצלחתי|יכולתי|היה\s*מקום)\s*(לעלות)?|צפוף|לא\s*נתן\s*לעלות/],
+    ['איחור',/איחר|באיחור|מאחר|איחור/],
+    ['הקדמה',/הקדים|מוקדם|לפני\s*הזמן|יצא\s*לפני/],
+    ['לא הגיע',/לא\s*(הגיע|בא|הופיע|היה|יצא)|בוטל|נעלם|לא\s*מגיע/],
+  ];
+  for(const [k,re] of TYPE_WORDS)if(re.test(t)){out.type=k;break;}
+  const dl=t.match(/(\d{1,3})\s*דק/);if(dl)out.delay=+dl[1];
+  // תאריך
+  let m;
+  if((m=t.match(/(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))){
+    let y=m[3]?+m[3]:today.getFullYear();if(y<100)y+=2000;
+    out.date=ymd(new Date(y,+m[2]-1,+m[1]));t=t.replace(m[0],' ');
+  }else if(/שלשום/.test(t))out.date=ymd(new Date(today-2*864e5));
+  else if(/אתמול/.test(t))out.date=ymd(new Date(today-864e5));
+  else if(/היום|הבוקר|הערב/.test(t))out.date=ymd(today);
+  else{const dm=t.match(/(?:ב?יום\s*)(ראשון|שני|שלישי|רביעי|חמישי|שישי)/);
+    if(dm){const back=(today.getDay()-DAYS.indexOf(dm[1])+7)%7;out.date=ymd(new Date(today-back*864e5));}}
+  // קו ותחנה
+  if((m=t.match(/קו\s*(?:מספר\s*)?(\d{1,3})/))){out.line=m[1];t=t.replace(m[0],' ');}
+  if((m=t.match(/תחנה\s*(?:מספר\s*|מס'?\s*)?(\d{4,6})/))||(m=t.match(/\b(\d{5})\b/))){out.stop=m[1];t=t.replace(m[0],' ');}
+  if(!out.line&&(m=t.match(/(?:^|\s)(\d{1,3})(?=\s+(?:לא|איחר|הקדים|עבר|היה))/)))out.line=m[1];
+  // שעה
+  let h=null,mi=0;
+  if((m=t.match(/(\d{1,2}):(\d{2})/))){h=+m[1];mi=+m[2];}
+  else if((m=t.match(/רבע\s*ל-?\s*(\d{1,2})/))){h=+m[1]-1;mi=45;}
+  else if((m=t.match(/(?:בשעה|ב-|ב)\s*(\d{1,2})(?!\d)(?!\s*דק)\s*(וחצי|ורבע|ועשרה|ועשרים|וחמישה)?/))){
+    h=+m[1];mi={'וחצי':30,'ורבע':15,'ועשרה':10,'ועשרים':20,'וחמישה':5}[m[2]]||0;}
+  if(h!==null){
+    if(/בערב|אחה"צ|אחר\s*הצהר|בצהריים/.test(t)&&h<12)h+=12;
+    else if(/בלילה/.test(t)&&h>=7&&h<12)h+=12;
+    if(h>=0&&h<24)out.time=String(h).padStart(2,'0')+':'+String(mi).padStart(2,'0');
+  }
+  // שעת יציאה או שעת אירוע
+  if(out.time&&/יצא|יציאה|שיוצא|מהמוצא|מהמסוף|מתחנת\s*המוצא|זמן\s*היציאה/.test(t)&&!/יצא\s*לפני/.test(t))out.mode='dep';
+  else if(out.time)out.mode='event';
+  return out;
+}
+function applyFree(){
+  const txt=$('free').value.trim();if(!txt){$('parsed').textContent='';return;}
+  const p=parseFree(txt);freeInfo=p;
+  if(p.line)$('line').value=p.line;
+  if(p.stop)$('stopq').value=p.stop;
+  if(p.date)$('date').value=p.date;
+  if(p.time)$('time').value=p.time;
+  if(p.mode)setMode(p.mode);
+  if(p.type)setType(p.type);
+  const got=[p.type,p.line&&'קו '+p.line,p.stop&&'תחנה '+p.stop,p.date&&p.date.split('-').reverse().join('/'),
+    p.time&&(p.mode==='dep'?'יציאה ':'')+p.time,p.delay&&p.delay+' דק\''].filter(Boolean);
+  const miss=[!p.type&&'מה קרה',!p.line&&'קו',!p.stop&&'מספר תחנה',!p.time&&'שעה'].filter(Boolean);
+  $('parsed').innerHTML='';
+  const a=document.createElement('div');a.className='ok';a.textContent=got.length?'✓ הבנתי: '+got.join(' · '):'';
+  const b=document.createElement('div');b.className='bad';b.textContent=miss.length?'חסר: '+miss.join(', ')+' (אפשר להשלים בשדות למטה)':'';
+  $('parsed').append(a,b);
+  clearRides();draft();autoSchedule();
+}
+
+/* ---------- Open Bus ---------- */
+const API='https://open-bus-stride-api.hasadna.org.il/';
+const getJSON=url=>new Promise((ok,fail)=>GM_xmlhttpRequest({url,timeout:60000,
+  onload:x=>{try{if(x.status!==200)throw 0;ok(JSON.parse(x.responseText));}catch{fail();}},onerror:fail,ontimeout:fail}));
+const api=(path,params)=>getJSON(API+path+'/list?'+new URLSearchParams(params));
+const iso=d=>d.toISOString().slice(0,19)+'+00:00';
+const meters=(a,b)=>{const y=(a.lat-b.lat)*111200,x=(a.lon-b.lon)*111200*Math.cos(a.lat*Math.PI/180);return Math.round(Math.hypot(x,y));};
+function israel(date,hm){const [h,m]=hm.split(':').map(Number);
+  const guess=new Date(date+'T00:00:00Z').getTime()+(h*60+m)*60000;
+  const part=new Intl.DateTimeFormat('en',{timeZone:'Asia/Jerusalem',timeZoneName:'shortOffset'}).formatToParts(guess).find(p=>p.type==='timeZoneName').value;
+  return new Date(guess-Number(part.replace('GMT',''))*3600000);}
+const hhmm=d=>d.toLocaleTimeString('he-IL',{timeZone:'Asia/Jerusalem',hour:'2-digit',minute:'2-digit'});
+const ends=ln=>{const [o,d]=String(ln||'').split('<->');const c=x=>(x||'').replace(/-\d+#?$/,'').replace(/-[^-]*$/,'').trim();return {origin:c(o)||'המוצא',dest:c(d)||''};};
+
+/* לוח זמנים: כל הנסיעות של הקו שעוברות בתחנה, עם שעת יציאה מהמוצא ושעת הגעה לתחנה */
+let schedKey='', schedTimer;
+function autoSchedule(){clearTimeout(schedTimer);schedTimer=setTimeout(()=>{
+  const k=[$('line').value.trim(),$('stopq').value.trim(),$('date').value,$('time').value,mode].join('|');
+  if(k===schedKey||!/^\d{1,3}$/.test($('line').value.trim())||!/^\d{4,6}$/.test($('stopq').value.trim())||!$('date').value||!$('time').value)return;
+  schedKey=k;schedule();},700);}
+async function schedule(){
+  const line=$('line').value.trim(), stop=$('stopq').value.trim(), d=$('date').value, t=$('time').value;
+  if(!line||!/^\d+$/.test(stop)||!d||!t)return status('err','צריך קו, מספר תחנה, תאריך ושעה');
+  schedKey=[line,stop,d,t,mode].join('|');
+  status('info','מחפש בלוח הזמנים...');
+  try{
+    const c=israel(d,t);
+    const from=mode==='dep'?c:new Date(c-90*60000), to=mode==='dep'?new Date(+c+4*3600000):new Date(+c+90*60000);
+    const rows=await api('gtfs_ride_stops',{gtfs_stop__code:stop,gtfs_route__route_short_name:line,
+      gtfs_route__date_from:d,gtfs_route__date_to:d,arrival_time_from:iso(from),arrival_time_to:iso(to),limit:300,order_by:'arrival_time asc'});
+    rides=rows.map(x=>({dep:new Date(x.gtfs_ride__start_time),arr:new Date(x.arrival_time),op:x.gtfs_route__agency_name,
+      mkt:x.gtfs_route__route_mkt,dir:x.gtfs_route__route_direction,alt:x.gtfs_route__route_alternative,
+      lineRef:x.gtfs_route__line_ref,opRef:x.gtfs_route__operator_ref,stopName:x.gtfs_stop__name,
+      lat:x.gtfs_stop__lat,lon:x.gtfs_stop__lon,...ends(x.gtfs_route__route_long_name)}));
+    const key=r=>Math.abs((mode==='dep'?r.dep:r.arr)-c);
+    rides.sort((a,b)=>key(a)-key(b));
+    if(mode==='dep')rides=rides.filter(r=>key(r)<=30*60000);
+    $('ride').replaceChildren(new Option('— הזנה ידנית (בלי נסיעה מלוח הזמנים) —',''),
+      ...rides.map((r,i)=>new Option(`יציאה ${hhmm(r.dep)} → בתחנה ${hhmm(r.arr)} · ${r.op} · ל${r.dest}`,i)));
+    if(rides.length)$('ride').value='0';
+    rideInfo();draft();
+    if(!rides.length)status('info','לא נמצאו נסיעות של הקו בתחנה הזו בשעות האלה. אפשר להמשיך בהזנה ידנית.');
+    else{status('good',mode==='dep'?`הגעה משוערת לתחנה: ${hhmm(rides[0].arr)}`:`נמצאו ${rides.length} נסיעות. הקרובה ביותר נבחרה.`);maybeSiri();}
+  }catch{status('err','לוח הזמנים של Open Bus לא זמין כרגע. אפשר להמשיך בהזנה ידנית.');}
+}
+
+/* מיקום בפועל: האם הנסיעה הנבחרת עברה ליד התחנה (נתוני SIRI) */
+function maybeSiri(){const r=ride();if(r&&!r.siri&&!r.checking&&$('autoSiri').checked)siriCheck(true);}
+async function siriCheck(quiet){
+  const r=ride();
+  if(!r)return status('err','קודם בוחרים נסיעה מלוח הזמנים');
+  if(r.checking)return;r.checking=true;rideInfo();
+  if(!quiet)status('info','בודק מיקומי אוטובוסים ליד התחנה, זה יכול לקחת עד דקה...');
+  try{
+    const dLat=400/111200,dLon=dLat/Math.cos(r.lat*Math.PI/180);
+    const pts=await api('siri_vehicle_locations',{recorded_at_time_from:iso(new Date(r.arr-30*60000)),recorded_at_time_to:iso(new Date(+r.arr+30*60000)),
+      lat__greater_or_equal:r.lat-dLat,lat__lower_or_equal:r.lat+dLat,lon__greater_or_equal:r.lon-dLon,lon__lower_or_equal:r.lon+dLon,limit:10000});
+    const mine=pts.filter(p=>p.siri_route__line_ref===r.lineRef&&p.siri_route__operator_ref===r.opRef&&
+      p.siri_ride__scheduled_start_time&&Math.abs(new Date(p.siri_ride__scheduled_start_time)-r.dep)<60000);
+    if(!pts.length)r.siri={nodata:true};
+    else if(!mine.length)r.siri={none:true};
+    else{const best=mine.map(p=>({p,dist:meters(r,p)})).sort((a,b)=>a.dist-b.dist)[0];
+      r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(new Date(best.p.recorded_at_time)),dist:best.dist};}
+    r.checking=false;rideInfo();draft();
+    if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?`הנסיעה נצפתה ליד התחנה ב-${r.siri.near}`:r.siri.none?'הנסיעה הזו לא נצפתה ליד התחנה':'אין נתוני מיקום לשעה הזו, אי אפשר להסיק מזה כלום');
+  }catch{r.checking=false;rideInfo();if(!quiet)status('err','הפנייה ל-Open Bus נכשלה או לקחה יותר מדי זמן. נסה שוב.');}
+}
+
+/* ============================================================
+   4. פרופילים
+   ============================================================ */
+const FIELDS=['firstName','lastName','idnum','phone','email','city'];
+let profiles=[], cur={}, curIdx=-1;
+function validID(id){id=String(id||'').trim();if(!/^\d{5,9}$/.test(id))return false;id=id.padStart(9,'0');
+  let s=0;for(let i=0;i<9;i++){let d=+id[i]*((i%2)+1);s+=d>9?d-9:d;}return s%10===0;}
+function cityCode(name){name=String(name||'').trim();const c=CITIES.find(x=>x[1]===name);return c?c[0]:'';}
+function fillCityList(){if(!root)return;$('cities').replaceChildren(...CITIES.map(c=>new Option(c[1])));checkCity();}
+function checkCity(){if(!root)return;const n=$('city').value.trim();
+  $('cityok').textContent=!n?'':!CITIES.length?'רשימת היישובים תיטען אוטומטית בפתיחה הבאה של הטופס':cityCode(n)?'✓ יישוב מזוהה':'✗ בחר יישוב מהרשימה';
+  $('cityok').className='hint '+(cityCode(n)?'ok':n&&CITIES.length?'bad':'');}
+function initProfiles(){
+  profiles=GM_getValue('profiles',[]);
+  const old=GM_getValue('me');                       // המרה מגרסאות קודמות
+  if(old&&!profiles.length){const [f,...l]=(old.name||'').trim().split(/\s+/);
+    profiles=[{firstName:old.firstName||f||'',lastName:old.lastName||l.join(' '),idnum:old.idnum||'',phone:old.phone||'',email:old.email||'',city:old.city||'',gender:''}];
+    GM_setValue('profiles',profiles);GM_deleteValue('me');}
+  curIdx=Math.min(GM_getValue('active',0),profiles.length-1);
+  cur=curIdx>=0?{...profiles[curIdx]}:{};
+  renderProfiles();
+  FIELDS.forEach(k=>$(k).oninput=()=>{cur[k]=$(k).value.trim();validate();});
+  $('city').onchange=checkCity;
+  root.querySelectorAll('#gender button').forEach(b=>b.onclick=()=>{cur.gender=b.dataset.g;renderGender();});
+  $('prof').onchange=()=>{curIdx=+$('prof').value;cur={...profiles[curIdx]};GM_setValue('active',curIdx);renderProfiles();};
+  $('newProf').onclick=()=>{curIdx=-1;cur={};renderProfiles();$('firstName').focus();};
+  $('saveProf').onclick=()=>{
+    if(!$('remember').checked){status('good','הפרטים בשימוש לפנייה הזו בלבד, ולא נשמרו במחשב.');return;}
+    if(curIdx>=0)profiles[curIdx]={...cur};else{profiles.push({...cur});curIdx=profiles.length-1;}
+    GM_setValue('profiles',profiles);GM_setValue('active',curIdx);renderProfiles();status('good','הפרופיל נשמר');};
+  $('delProf').onclick=()=>{
+    if(curIdx<0){cur={};renderProfiles();return;}
+    if(!confirm(`למחוק את הפרופיל של ${profName(profiles[curIdx])}?`))return;
+    profiles.splice(curIdx,1);GM_setValue('profiles',profiles);curIdx=profiles.length?0:-1;GM_setValue('active',Math.max(curIdx,0));
+    cur=curIdx>=0?{...profiles[curIdx]}:{};renderProfiles();status('good','הפרופיל נמחק');};
+}
+const profName=p=>`${p.firstName||''} ${p.lastName||''}`.trim()||'ללא שם';
+function renderProfiles(){
+  $('prof').replaceChildren(...profiles.map((p,i)=>new Option(profName(p),i)),...(curIdx<0?[new Option('פרופיל חדש (לא שמור)',-1)]:[]));
+  $('prof').value=String(curIdx);
+  FIELDS.forEach(k=>$(k).value=cur[k]||'');
+  $('remember').checked=curIdx>=0||!profiles.length;
+  $('who').textContent=curIdx>=0||cur.firstName?'פונה: '+profName(cur):'מילוי אוטומטי של הטופס';
+  renderGender();validate();
+}
+function renderGender(){root.querySelectorAll('#gender button').forEach(b=>b.classList.toggle('on',b.dataset.g===cur.gender));}
+function validate(){const id=cur.idnum;
+  $('idok').textContent=!id?'':validID(id)?'✓ תעודת זהות תקינה':'✗ ספרת ביקורת לא תקינה';
+  $('idok').className='hint '+(id?(validID(id)?'ok':'bad'):'');checkCity();}
+
+/* ============================================================
+   5. מילוי הטופס
+   ============================================================ */
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitFor(fn,timeout=15000,step=200){const t0=Date.now();
+  while(Date.now()-t0<timeout){try{const v=fn();if(v)return v;}catch{}await wait(step);}return null;}
+const step=()=>+(new URLSearchParams(location.search).get('gbxid')||0);
+const store=()=>W.store;
+// כל רשימה בטופס היא אובייקט פנימי שמחובר לשירותי האתר - משנים רק את הערכים שלו, לא מחליפים אותו
+const setOpt=(e,code,text)=>{e.dataCode=String(code);e.dataText=text;};
+const clickButton=txt=>{const b=[...document.querySelectorAll('button')].find(b=>b.innerText.includes(txt));if(b)b.click();return !!b;};
+const closeTour=()=>clickButton('לא תודה');
+const clean=t=>String(t).replace(/[&<>]/g,' ').slice(0,400);
+const lineLabel=o=>`${o.operatorName||''} · ${o.originStationName||''} ← ${o.targetStationName||''}`;
+
+let filling=false;
+async function fillForm(){
+  if(filling)return;filling=true;const todo=[];$('picker').replaceChildren();
+  const tour=setInterval(closeTour,1000);
+  try{
+    const v=values(), r=ride();
+    if(!v.line||!v.date||!v.time)throw new Error('חסרים קו, תאריך או שעה');
+    if(v.text.length>400)throw new Error('תוכן הפנייה ארוך מ-400 תווים');
+    if(cur.idnum&&!validID(cur.idnum))throw new Error('תעודת הזהות בפרופיל לא תקינה');
+    const s=await waitFor(()=>store()?.serviceLogin?.isStoreLoaded&&store());
+    if(!s)throw new Error('הטופס עוד לא נטען');
+
+    if(step()===0){
+      status('info','ממלא את מסך הפתיחה...');
+      const radio=document.querySelector('input[name^="requestedOption_"][value="1"]');
+      if(radio&&!radio.checked)radio.click();await wait(600);
+      setOpt(s.serviceLogin.transportMeans,1,'אוטובוס');await wait(1300);
+      setOpt(s.serviceLogin.requestSubjectTran,1,'זמנים ואי עצירה');await wait(1300);
+      const t=TYPES[curType];setOpt(s.serviceLogin.requestComplaintAppealTran,t.code,t.text);await wait(700);
+      clickButton('למילוי הטופס');
+      if(!await waitFor(()=>step()>=1,10000))throw new Error('הטופס לא עבר לשלב פרטי הפנייה');
+      await wait(1200);
+    }
+
+    const rd=s.requestDetails;
+    status('info','ממלא את פרטי האירוע...');
+    rd.eventDate=v.date;rd.eventHour2=v.time;rd.referenceDetails=clean(v.text);
+    if(r?.siri?.vehicle&&/^\d{5,8}$/.test(r.siri.vehicle))rd.busNumber=String(r.siri.vehicle);
+    await wait(300);
+
+    status('info','מחפש את הקו במערכת של משרד התחבורה...');
+    rd.lineNumber1='';await wait(250);
+    const before=rd.optionsLinesList1;rd.lineNumber1=Number(v.line);
+    const lines=await waitFor(()=>rd.optionsLinesList1!==before&&rd.optionsLinesList1?.length&&rd.optionsLinesList1,20000,250);
+    const stopCode=Number(v.stop)||0;
+    if(!lines){todo.push('רשימת קווים','תחנת האירוע');}
+    else{
+      // בחירה מיידית: מק"ט + כיוון + חלופה מ-Open Bus זהים למשרד התחבורה
+      const h=r, eq=(a,b)=>String(a)===String(b);
+      const chosen=h?.mkt&&(lines.find(o=>eq(o.officeLineId,h.mkt)&&eq(o.direction,h.dir)&&eq(o.lineAlternative,h.alt))
+                          ||lines.find(o=>eq(o.officeLineId,h.mkt)&&eq(o.direction,h.dir)));
+      if(chosen){const ok=await pickLine(chosen,stopCode);if(!ok)todo.push('תחנת האירוע');}
+      else{showPicker(lines,stopCode,r?.op);todo.push('בחירת קו (ברשימה למעלה)');}
+    }
+
+    applyPersonal(todo);watchSteps();
+    status(todo.length?'info':'good',
+      (todo.length?'כמעט סיימנו. להשלים:':'הטופס מולא!')+
+      '\nבשלב הבא: אישור קוד SMS, סימון ההסכמה ושליחה. את אלה עושים ידנית.',todo);
+  }catch(e){status('err','המילוי נעצר: '+e.message);log(e);}
+  finally{filling=false;setTimeout(()=>clearInterval(tour),15000);}
+}
+
+async function pickLine(o,stopCode){
+  const rd=store().requestDetails, prev=rd.optionsStationEvent;
+  setOpt(rd.linesList1,o.dataCode,o.dataText);log('קו:',o.dataText);
+  if(!stopCode)return false;
+  const st=await waitFor(()=>rd.optionsStationEvent!==prev&&rd.optionsStationEvent?.length&&rd.optionsStationEvent,12000,250);
+  const hit=st&&st.find(x=>Number(x.stationId??x.dataCode)===stopCode);
+  if(hit){setOpt(rd.stationEvent,hit.dataCode,hit.dataText);log('תחנה:',hit.dataText);return true;}
+  return false;
+}
+function showPicker(lines,stopCode,operator){
+  const box=$('picker');box.replaceChildren();
+  const card=document.createElement('div');card.className='card';
+  const h=document.createElement('h3');h.textContent='באיזה קו מדובר? לחיצה אחת בוחרת קו ותחנה';card.append(h);
+  let list=operator?lines.filter(o=>o.operatorName&&(operator.includes(o.operatorName)||o.operatorName.includes(operator))):[];
+  if(!list.length)list=lines;
+  list.forEach(o=>{const b=document.createElement('button');b.className='pick';
+    b.innerHTML=`<b></b><small></small>`;b.querySelector('b').textContent=o.operatorName||o.dataText;
+    b.querySelector('small').textContent=`${o.originStationName||''} ← ${o.targetStationName||''}`;
+    b.onclick=async()=>{status('info','בוחר קו ותחנה...');const ok=await pickLine(o,stopCode);box.replaceChildren();
+      status(ok?'good':'info',ok?'הקו והתחנה נבחרו':'הקו נבחר. התחנה לא נמצאה במסלול, צריך לבחור אותה ידנית בטופס',ok?[]:['תחנת האירוע']);};
+    card.append(b);});
+  box.append(card);
+}
+
+function applyPersonal(todo=[]){
+  const pd=store()?.personalDetails;if(!pd)return;
+  const set=(k,val)=>{if(val&&!pd[k])pd[k]=val;};
+  set('clientName',cur.firstName);set('clientLastName',cur.lastName);
+  if(cur.idnum&&validID(cur.idnum))set('clientID',cur.idnum.padStart(9,'0'));
+  set('clientEmail',cur.email);set('clientValidationEmail',cur.email);
+  if(cur.phone&&pd.clientPhone&&!pd.clientPhone.value)pd.clientPhone.value=cur.phone.replace(/\D/g,'');
+  if(cur.gender&&!pd.clientGender.dataCode)setOpt(pd.clientGender,cur.gender,cur.gender==='1'?'זכר':'נקבה');
+  const cc=cityCode(cur.city);
+  if(cc&&!pd.clientCity.dataCode)setOpt(pd.clientCity,cc,cur.city.trim());
+  if(!cur.gender)todo.push('מגדר');
+  if(!cc)todo.push('יישוב מגורים');
+}
+let watching=false;
+function watchSteps(){if(watching)return;watching=true;let last=step();
+  setInterval(()=>{if(step()!==last){last=step();setTimeout(()=>{closeTour();applyPersonal();},1200);}},500);}
+
+/* ============================================================
+   6. יומן
+   ============================================================ */
+async function journal(){const log=GM_getValue('log',[]);
+  const j=$('journal');j.replaceChildren();
+  if(!log.length){j.textContent='עדיין אין פניות ביומן';return;}
+  log.slice().reverse().forEach(x=>{const e=document.createElement('div');e.className='entry';
+    e.textContent=`קו ${x.line} · תחנה ${x.stop} · ${x.type}`;
+    const sm=document.createElement('small');sm.textContent=` ${x.date} ${x.time}${x.ref?' · פנייה '+x.ref:''}`;e.append(document.createElement('br'),sm);j.append(e);});}
+function saveLog(){const log=GM_getValue('log',[]);log.push({...values(),ref:$('ref').value.trim(),saved:new Date().toISOString()});
+  GM_setValue('log',log);journal();status('good','נשמר ביומן');}
+function exportCSV(){const log=GM_getValue('log',[]);const keys=['date','time','dep','line','stop','operator','type','ref','saved','text'];
+  const csv='﻿'+[keys,...log.map(x=>keys.map(k=>x[k]))].map(r=>r.map(c=>`"${String(c??'').replace(/^[=+\-@]/,"'$&").replaceAll('"','""')}"`).join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='complaints.csv';a.click();}
+
+function checkVersion(){
+  waitFor(()=>[...document.scripts].find(s=>s.src.includes('/out/js/main.js')),20000).then(sc=>{
+    if(sc&&!sc.src.includes(FORM_VERSION)){$('ver').hidden=false;$('ver').textContent='⚠ הטופס באתר עודכן לגרסה חדשה. ייתכן שחלק מהמילוי לא יעבוד.';}});
+}
+
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',buildUI);else buildUI();
+})();
