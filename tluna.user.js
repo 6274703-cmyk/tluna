@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.2
+// @version      3.3
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -125,7 +125,15 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 .pick:hover{border-color:#14b8a6;background:#f0fdfa}
 .pick b{color:#0f766e}
 .pick small{display:block;color:#64748b}
-.entry{border-right:3px solid #14b8a6;padding:6px 10px;margin-bottom:8px;background:#f8fafc;border-radius:8px;font-size:13px}
+.entry{border-right:3px solid #14b8a6;padding:8px 10px;margin-bottom:8px;background:#f8fafc;border-radius:8px;font-size:13px;display:flex;gap:8px;align-items:flex-start}
+.entry.star{border-right-color:#f59e0b;background:#fffbeb}
+.entry .body{flex:1}
+.entry .acts{display:flex;gap:2px;flex:0 0 auto}
+.entry .acts button{border:none;background:none;cursor:pointer;font-size:16px;padding:2px 4px;border-radius:6px;opacity:.55}
+.entry .acts button:hover{opacity:1;background:#e2e8f0}
+.entry .acts button.on{opacity:1}
+.entry .ask{font-size:12.5px;color:#b91c1c;margin-top:6px}
+.entry .ask button{font-size:12.5px;opacity:1;border:1px solid #fecaca;background:#fff;margin-right:6px;padding:2px 10px}
 .entry small{color:#64748b}
 .warn{background:#fef3c7;color:#92400e;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:13px}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:s 0.8s linear infinite;vertical-align:-2px;margin-left:6px}
@@ -194,6 +202,7 @@ const HTML=`
 
     <section class="page" id="p3">
       <div class="card"><div class="row"><h3 style="margin:0">פניות שנשלחו</h3><button class="btn ghost" id="export" style="flex:0 0 auto">ייצוא CSV</button></div></div>
+      <div class="seg" id="jfilter" style="margin:0 0 12px"><button data-f="all">הכול</button><button data-f="star">⭐ במעקב</button></div>
       <div class="card" id="journal"></div>
     </section>
   </main>
@@ -753,12 +762,35 @@ function watchSteps(){if(watching)return;watching=true;let last=step();
 /* ============================================================
    6. יומן
    ============================================================ */
-async function journal(){const log=GM_getValue('log',[]);
+let jfilter='all';
+function journal(){const log=GM_getValue('log',[]);
   const j=$('journal');j.replaceChildren();
+  root.querySelectorAll('#jfilter button').forEach(b=>{b.classList.toggle('on',b.dataset.f===jfilter);
+    b.onclick=()=>{jfilter=b.dataset.f;journal();};});
+  const stars=log.filter(x=>x.star).length;
+  root.querySelector('#jfilter [data-f=star]').textContent=`⭐ במעקב${stars?` (${stars})`:''}`;
   if(!log.length){j.textContent=mc('emptyLog');return;}
-  log.slice().reverse().forEach(x=>{const e=document.createElement('div');e.className='entry';
-    e.textContent=`קו ${x.line} · תחנה ${x.stop} · ${x.type}`;
-    const sm=document.createElement('small');sm.textContent=` ${x.date} ${x.time}${x.ref?' · פנייה '+x.ref:''}`;e.append(document.createElement('br'),sm);j.append(e);});}
+  let list=log.map((x,i)=>({x,i})).reverse();
+  if(jfilter==='star')list=list.filter(o=>o.x.star);
+  list.sort((a,b)=>(b.x.star?1:0)-(a.x.star?1:0));     // במעקב למעלה
+  if(!list.length){j.textContent='אין פניות במעקב. סמן פנייה בכוכב כדי לעקוב אחריה.';return;}
+  list.forEach(({x,i})=>{
+    const e=document.createElement('div');e.className='entry'+(x.star?' star':'');
+    const body=document.createElement('div');body.className='body';
+    body.append(`קו ${x.line} · תחנה ${x.stop} · ${x.type}`);
+    const sm=document.createElement('small');sm.textContent=`${x.date} ${x.time}${x.ref?' · בקשה '+x.ref:''}`;
+    body.append(document.createElement('br'),sm);
+    const acts=document.createElement('div');acts.className='acts';
+    const st=document.createElement('button');st.textContent=x.star?'⭐':'☆';st.title=x.star?'הסר ממעקב':'סמן למעקב';st.className=x.star?'on':'';
+    st.onclick=()=>{const l=GM_getValue('log',[]);l[i].star=!l[i].star;GM_setValue('log',l);journal();};
+    const del=document.createElement('button');del.textContent='🗑';del.title='מחק מהיומן';
+    del.onclick=()=>{if(body.querySelector('.ask'))return;
+      const ask=document.createElement('div');ask.className='ask';ask.append('למחוק את הפנייה מהיומן? ');
+      const y=document.createElement('button');y.textContent='כן, למחוק';
+      const n=document.createElement('button');n.textContent='ביטול';
+      y.onclick=()=>{const l=GM_getValue('log',[]);l.splice(i,1);GM_setValue('log',l);journal();status('good','נמחק מהיומן');};
+      n.onclick=()=>ask.remove();ask.append(y,n);body.append(ask);};
+    acts.append(st,del);e.append(body,acts);j.append(e);});}
 /* מספר הבקשה שמופיע בראש הטופס ("מספר בקשה: 459735") */
 function readRequestId(){const m=(document.body?.innerText||'').match(/מספר\s*בקשה\s*:?\s*(\d{4,})/);return m?m[1]:'';}
 function watchRequestId(){setInterval(()=>{const id=readRequestId();if(id&&!$('ref').dataset.touched&&$('ref').value!==id)$('ref').value=id;},2000);}
@@ -770,7 +802,7 @@ const MILESTONES={
   200: ['👑','200 תלונות. בשלב הזה זה כבר לא תחביב, זו שליחות ציבורית.'],
   1000:['🚀','1000!!! ספר השיאים בדרך אליך. אגב, גם האוטובוס. כנראה.'],
 };
-function celebrate(n){const m=MILESTONES[n];if(!m)return;
+function celebrate(n){const m=MILESTONES[n];if(!m)return;const done=GM_getValue('celebrated',[]);if(done.includes(n))return;GM_setValue('celebrated',[...done,n]);
   $('pemoji').textContent=m[0];$('pnum').textContent=`תלונה מספר ${n}`;$('ptext').textContent=m[1];
   $('party').hidden=false;$('pclose').onclick=()=>$('party').hidden=true;}
 function saveLog(){const log=GM_getValue('log',[]);const ref=$('ref').value.trim()||readRequestId();
