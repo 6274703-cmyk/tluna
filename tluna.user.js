@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      2.7
+// @version      2.8
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -107,6 +107,10 @@ textarea{resize:vertical;min-height:110px}
 #status .todo span{background:rgba(255,255,255,.7);border-radius:999px;padding:3px 10px;font-size:12.5px}
 .hint a{color:#0f766e;font-weight:600}
 #rideInfo{margin-top:6px;margin-bottom:10px;font-size:12.5px;color:#0f766e;white-space:pre-wrap}
+#stopWarn .box{background:#fef2f2;border:1.5px solid #fecaca;border-radius:12px;padding:10px;margin:-2px 0 10px}
+#stopWarn .box>div{color:#b91c1c;font-size:13px;font-weight:600;margin-bottom:6px}
+#stopWarn .box p{margin:4px 0 6px;font-size:12.5px;color:#475569}
+#stopWarn .more{background:none;border:none;color:#0f766e;font-weight:600;cursor:pointer;padding:4px 0;font-size:12.5px}
 .pick{display:block;width:100%;text-align:right;background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;padding:9px 12px;margin-bottom:6px;cursor:pointer;font-size:13px;color:#0f172a}
 .pick:hover{border-color:#14b8a6;background:#f0fdfa}
 .pick b{color:#0f766e}
@@ -141,6 +145,7 @@ const HTML=`
       <div class="card"><h3>מה קרה?</h3><div class="chips" id="types"></div></div>
       <div class="card"><h3>מתי ואיפה</h3>
         <div class="grid"><label>מספר קו<input id="line" inputmode="numeric" placeholder="למשל 36"></label><label>מספר תחנה<input id="stopq" inputmode="numeric" placeholder="5 ספרות"></label></div>
+        <div id="stopWarn"></div>
         <label>תאריך<input id="date" type="date"></label>
         <label>השעה שאני יודע<div class="seg" id="mode"><button data-m="event">שעת האירוע בתחנה</button><button data-m="dep">שעת יציאה מהמוצא</button></div></label>
         <label id="timeLbl">שעת האירוע<input id="time" type="time"></label>
@@ -227,7 +232,8 @@ function initComplaint(){
   root.querySelectorAll('#mode button').forEach(b=>b.onclick=()=>{setMode(b.dataset.m);clearRides();autoSchedule();});
   root.querySelectorAll('#style button').forEach(b=>b.onclick=()=>{style=b.dataset.s;GM_setValue('style',style);renderStyle();edited=false;draft();});
   for(const id of ['line','stopq','date','time'])$(id).onchange=()=>{clearRides();autoSchedule();};
-  for(const id of ['line','stopq'])$(id).oninput=()=>autoSchedule();
+  for(const id of ['line','stopq'])$(id).oninput=()=>{autoSchedule();autoValidate();};
+  $('date').addEventListener('change',autoValidate);
   $('autoSiri').checked=GM_getValue('autoSiri',true);
   $('autoSiri').onchange=()=>{GM_setValue('autoSiri',$('autoSiri').checked);if($('autoSiri').checked)maybeSiri();};
   let ft;$('free').oninput=()=>{clearTimeout(ft);ft=setTimeout(applyFree,600);};
@@ -354,7 +360,79 @@ function applyFree(){
   const a=document.createElement('div');a.className='ok';a.textContent=got.length?'✓ הבנתי: '+got.join(' · '):'';
   const b=document.createElement('div');b.className='bad';b.textContent=miss.length?'חסר: '+miss.join(', ')+' (אפשר להשלים בשדות למטה)':'';
   $('parsed').append(a,b);
-  clearRides();draft();autoSchedule();
+  clearRides();draft();autoSchedule();autoValidate();
+}
+
+/* ============================================================
+   בדיקת תחנה: האם קיימת והאם הקו עוצר בה, והצעת תחנות מהמסלול
+   ============================================================ */
+const lineCache=new Map();
+let valTimer, valKey='';
+function autoValidate(){clearTimeout(valTimer);valTimer=setTimeout(validateStop,800);}
+async function lineStops(line,d){                 // כל התחנות בכל המסלולים של הקו בתאריך הזה (2 פניות)
+  const k=line+'|'+d;if(lineCache.has(k))return lineCache.get(k);
+  const rides=await api('gtfs_rides',{gtfs_route__route_short_name:line,gtfs_route__date_from:d,gtfs_route__date_to:d,limit:2000});
+  const one=new Map();rides.forEach(r=>{if(!one.has(r.gtfs_route_id))one.set(r.gtfs_route_id,r);});
+  if(!one.size){lineCache.set(k,null);return null;}
+  const day=new Date(d+'T00:00:00Z');
+  const rows=await api('gtfs_ride_stops',{gtfs_ride_ids:[...one.values()].map(r=>r.id).join(','),
+    arrival_time_from:iso(new Date(day-864e5)),arrival_time_to:iso(new Date(+day+2*864e5)),limit:10000,order_by:'stop_sequence asc'});
+  const routes=new Map();
+  for(const x of rows){const id=x.gtfs_ride__gtfs_route_id;
+    if(!routes.has(id))routes.set(id,{op:x.gtfs_route__agency_name,...ends(x.gtfs_route__route_long_name),stops:[]});
+    routes.get(id).stops.push({code:String(x.gtfs_stop__code),name:x.gtfs_stop__name,city:x.gtfs_stop__city,lat:x.gtfs_stop__lat,lon:x.gtfs_stop__lon,seq:x.stop_sequence});}
+  routes.forEach(r=>r.stops.sort((a,b)=>a.seq-b.seq));
+  const res={routes:[...routes.values()],codes:new Set(rows.map(x=>String(x.gtfs_stop__code)))};
+  lineCache.set(k,res);return res;
+}
+async function validateStop(){
+  const line=$('line').value.trim(), code=$('stopq').value.trim(), d=$('date').value;
+  const k=[line,code,d].join('|');
+  if(!/^\d{1,3}$/.test(line)||!/^\d{3,6}$/.test(code)||!d){$('stopWarn').replaceChildren();valKey='';return;}
+  if(k===valKey)return;valKey=k;
+  try{
+    const [st]=await api('gtfs_stops',{code,date_from:d,date_to:d,limit:1});
+    const ls=await lineStops(line,d);
+    if(k!==valKey)return;                         // המשתמש כבר שינה משהו
+    if(!ls)return warnStop(`קו ${line} לא נמצא בלוח הזמנים בתאריך הזה`,null,null);
+    if(st&&ls.codes.has(code))return $('stopWarn').replaceChildren();   // הכול תקין
+    if(!st)return warnStop(`אין תחנה עם המספר ${code}`,null,ls);
+    warnStop(`קו ${line} לא עוצר בתחנה ${code} (${st.name}, ${st.city})`,st,ls);
+  }catch{/* Open Bus לא זמין - לא חוסמים */}
+}
+function stopButton(x,extra){const b=document.createElement('button');b.className='pick';
+  b.innerHTML='<b></b><small></small>';b.querySelector('b').textContent=`${x.name} · ${x.code}`;
+  b.querySelector('small').textContent=extra;
+  b.onclick=()=>{$('stopq').value=x.code;$('stopWarn').replaceChildren();valKey=[$('line').value.trim(),x.code,$('date').value].join('|');
+    clearRides();draft();autoSchedule();};
+  return b;}
+function warnStop(msg,st,ls){
+  const box=document.createElement('div');box.className='box';
+  const h=document.createElement('div');h.textContent='✗ '+msg;box.append(h);
+  if(ls){
+    if(st){                                       // התחנות של הקו הכי קרובות למה שהוזן
+      const seen=new Map();
+      ls.routes.forEach(r=>r.stops.forEach(x=>{const dist=meters(st,x);const o=seen.get(x.code);
+        if(!o||dist<o.dist)seen.set(x.code,{...x,dist,op:r.op,dest:r.dest});}));
+      const near=[...seen.values()].sort((a,b)=>a.dist-b.dist).slice(0,6);
+      const p=document.createElement('p');p.textContent='התחנות של הקו הכי קרובות לתחנה שהוזנה:';box.append(p);
+      near.forEach(x=>box.append(stopButton(x,`${x.city} · ${x.dist<1000?x.dist+' מ\'':(x.dist/1000).toFixed(1)+' ק"מ'} · ${x.op} לכיוון ${x.dest}`)));
+    }
+    const more=document.createElement('button');more.className='more';more.textContent='☰ בחירה מתוך כל המסלול';
+    more.onclick=()=>routeChooser(box,ls);box.append(more);
+  }
+  $('stopWarn').replaceChildren(box);
+}
+function routeChooser(box,ls){
+  [...box.querySelectorAll('.pick,p,.more')].forEach(e=>e.remove());
+  const p=document.createElement('p');p.textContent='איזה מסלול?';box.append(p);
+  ls.routes.forEach(r=>{const b=document.createElement('button');b.className='pick';
+    b.innerHTML='<b></b><small></small>';b.querySelector('b').textContent=r.op;
+    b.querySelector('small').textContent=`${r.origin} ← ${r.dest} · ${r.stops.length} תחנות`;
+    b.onclick=()=>{[...box.querySelectorAll('.pick,p')].forEach(e=>e.remove());
+      const q=document.createElement('p');q.textContent=`תחנות במסלול ל${r.dest}:`;box.append(q);
+      r.stops.forEach(x=>box.append(stopButton(x,x.city)));};
+    box.append(b);});
 }
 
 /* ---------- Open Bus ---------- */
