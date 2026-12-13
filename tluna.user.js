@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      2.4
+// @version      2.5
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -265,11 +265,27 @@ function draft(){
   if(edited)return count();
   const r=ride(), v=values(), ph=TYPES[curType].phrase;
   if(style==='mine'){$('text').value=clean($('free').value.trim())||ph;$('edited').hidden=true;return count();}
-  const late=curType==='איחור'&&freeInfo.delay?`האוטובוס איחר בכ-${freeInfo.delay} דקות.`:ph;
+  const late=timingPhrase(r)||ph;
   if(style==='short'){$('text').value=late;$('edited').hidden=true;return count();}
   let t=`בתאריך ${v.date}${v.time?` בשעה ${v.time}`:''}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
   t+=`\nאבקש לבדוק את האירוע ולקבל מענה.`;
   $('text').value=t;$('edited').hidden=true;count();}
+/* איחור/הקדמה: שעה מתוכננת מול שעה בפועל */
+function timingPhrase(r){
+  if(curType!=='איחור'&&curType!=='הקדמה')return '';
+  const early=curType==='הקדמה';
+  if(!r)return freeInfo.delay?`האוטובוס ${early?'הקדים':'איחר'} בכ-${freeInfo.delay} דקות.`:'';
+  const atOrigin=r.stopName&&r.origin&&r.stopName.trim()===r.origin.trim();
+  const verb=atOrigin?'לצאת':'להגיע', did=atOrigin?'יצא':'הגיע';
+  const plan=hhmm(r.arr);
+  if(r.siri?.at){
+    const diff=Math.round((r.siri.at-r.arr)/60000);
+    if(early&&diff<0)return `האוטובוס היה אמור ${verb} בשעה ${plan}, ו${did} כבר בשעה ${r.siri.near} (הקדמה של כ-${-diff} דקות).`;
+    if(!early&&diff>0)return `האוטובוס היה אמור ${verb} בשעה ${plan}, ו${did} רק בשעה ${r.siri.near} (איחור של כ-${diff} דקות).`;
+  }
+  if(freeInfo.delay)return `האוטובוס היה אמור ${verb} בשעה ${plan}, ו${early?'הקדים':'איחר'} בכ-${freeInfo.delay} דקות.`;
+  return `האוטובוס היה אמור ${verb} בשעה ${plan} ו${early?'הקדים':'איחר'}.`;
+}
 function count(){const n=$('text').value.length;$('cnt').textContent=`${n}/400`;$('cnt').className=n>400?'bad':'';}
 
 
@@ -403,7 +419,7 @@ async function siriCheck(quiet){
     if(!pts.length)r.siri={nodata:true};
     else if(!mine.length)r.siri={none:true};
     else{const best=mine.map(p=>({p,dist:meters(r,p)})).sort((a,b)=>a.dist-b.dist)[0];
-      r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(new Date(best.p.recorded_at_time)),dist:best.dist};}
+      const at=new Date(best.p.recorded_at_time);r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(at),at,dist:best.dist};}
     r.checking=false;rideInfo();draft();
     if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?`הנסיעה נצפתה ליד התחנה ב-${r.siri.near}`:r.siri.none?'הנסיעה הזו לא נצפתה ליד התחנה':'אין נתוני מיקום לשעה הזו, אי אפשר להסיק מזה כלום');
   }catch{r.checking=false;rideInfo();if(!quiet)status('err','הפנייה ל-Open Bus נכשלה או לקחה יותר מדי זמן. נסה שוב.');}
