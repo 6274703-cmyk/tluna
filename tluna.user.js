@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.4
+// @version      3.5
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -773,7 +773,7 @@ function applyPersonal(todo=[]){
   set('clientName',cur.firstName);set('clientLastName',cur.lastName);
   if(cur.idnum&&validID(cur.idnum))set('clientID',cur.idnum.padStart(9,'0'));
   set('clientEmail',cur.email);set('clientValidationEmail',cur.email);
-  if(cur.phone&&pd.clientPhone&&!pd.clientPhone.value)pd.clientPhone.value=cur.phone.replace(/\D/g,'');
+  if(cur.phone&&pd.clientPhone&&!pd.clientPhone.value){const digits=cur.phone.replace(/\D/g,'');pd.clientPhone.value=digits;reuseVerification(pd.clientPhone,digits);}
   if(cur.gender&&!pd.clientGender.dataCode)setOpt(pd.clientGender,cur.gender,cur.gender==='1'?'זכר':'נקבה');
   const cc=cityCode(cur.city);
   if(cc&&!pd.clientCity.dataCode)setOpt(pd.clientCity,cc,cur.city.trim());
@@ -782,7 +782,27 @@ function applyPersonal(todo=[]){
 }
 let watching=false;
 function watchSteps(){if(watching)return;watching=true;let last=step();
-  setInterval(()=>{if(step()!==last){last=step();setTimeout(()=>{closeTour();applyPersonal();},1200);}},500);}
+  setInterval(()=>{captureVerification();if(step()!==last){last=step();setTimeout(()=>{closeTour();applyPersonal();},1200);}},500);}
+
+/* שימוש חוזר באימות הטלפון: שומרים מזהה אימות אמיתי שהמשתמש הנפיק,
+   ומנסים אותו בתלונה הבאה. השרת מחליט אם הוא עדיין בתוקף. */
+const VERIFY_MAX_AGE=6*3600*1000;   // 6 שעות
+function captureVerification(){
+  const ph=store()?.personalDetails?.clientPhone;if(!ph)return;
+  const digits=String(ph.value||'').replace(/\D/g,'');
+  if(digits&&ph.verificationId&&/^[0-9a-f-]{36}$/.test(ph.verificationId)){
+    const cur=GM_getValue('verify');
+    if(!cur||cur.vid!==ph.verificationId)GM_setValue('verify',{phone:digits,vid:ph.verificationId,at:Date.now()});
+  }
+}
+function reuseVerification(ph,digits){
+  const v=GM_getValue('verify');
+  if(!v||v.phone!==digits||Date.now()-v.at>VERIFY_MAX_AGE)return false;
+  try{ if('setVerificationId'in ph)ph.setVerificationId(v.vid);else ph.verificationId=v.vid;
+       if('setNoVerified'in ph)ph.setNoVerified(false);else ph.noVerified=false;
+       log('ניסיון שימוש חוזר באימות טלפון מלפני',Math.round((Date.now()-v.at)/60000),'דקות');return true;
+  }catch(e){log('reuseVerification',e);return false;}
+}
 
 /* ============================================================
    6. יומן
