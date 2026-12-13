@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.3
+// @version      3.4
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -474,7 +474,7 @@ async function lineStops(line,d){                 // כל התחנות בכל ה
     arrival_time_from:iso(new Date(day-864e5)),arrival_time_to:iso(new Date(+day+2*864e5)),limit:10000,order_by:'stop_sequence asc'});
   const routes=new Map();
   for(const x of rows){const id=x.gtfs_ride__gtfs_route_id;
-    if(!routes.has(id))routes.set(id,{op:x.gtfs_route__agency_name,...ends(x.gtfs_route__route_long_name),stops:[]});
+    if(!routes.has(id))routes.set(id,{op:x.gtfs_route__agency_name,mkt:x.gtfs_route__route_mkt,dir:x.gtfs_route__route_direction,alt:x.gtfs_route__route_alternative,...ends(x.gtfs_route__route_long_name),stops:[]});
     routes.get(id).stops.push({code:String(x.gtfs_stop__code),name:x.gtfs_stop__name,city:x.gtfs_stop__city,lat:x.gtfs_stop__lat,lon:x.gtfs_stop__lon,seq:x.stop_sequence});}
   routes.forEach(r=>r.stops.sort((a,b)=>a.seq-b.seq));
   const res={routes:[...routes.values()],codes:new Set(rows.map(x=>String(x.gtfs_stop__code)))};
@@ -708,6 +708,7 @@ async function fillForm(){
       const chosen=h?.mkt&&(lines.find(o=>eq(o.officeLineId,h.mkt)&&eq(o.direction,h.dir)&&eq(o.lineAlternative,h.alt))
                           ||lines.find(o=>eq(o.officeLineId,h.mkt)&&eq(o.direction,h.dir)));
       if(chosen){const ok=await pickLine(chosen,stopCode);if(!ok)todo.push('תחנת האירוע');}
+      else if(stopCode&&await autoLine(lines,stopCode,v.line,$('date').value)){/* זוהה לפי מספר התחנה */}
       else{showPicker(lines,stopCode,r?.op);todo.push('בחירת קו (ברשימה למעלה)');}
     }
 
@@ -718,6 +719,30 @@ async function fillForm(){
   finally{filling=false;setTimeout(()=>clearInterval(tour),15000);}
 }
 
+/* זיהוי המסלול לפי מספר התחנה: אילו מסלולים של הקו עוצרים בה (Open Bus),
+   ואם אין נתונים - בדיקה ישירה מול רשימות התחנות של הטופס */
+async function autoLine(lines,stopCode,line,date){
+  const eq=(a,b)=>String(a)===String(b), tried=new Set();
+  status('info','מזהה את המסלול לפי מספר התחנה...');
+  try{
+    const ls=await lineStops(line,date);
+    if(ls){
+      const cands=ls.routes.filter(r=>r.stops.some(x=>x.code===String(stopCode)));
+      for(const r of cands){
+        const o=lines.find(o=>eq(o.officeLineId,r.mkt)&&eq(o.direction,r.dir)&&eq(o.lineAlternative,r.alt))
+             ||lines.find(o=>eq(o.officeLineId,r.mkt)&&eq(o.direction,r.dir));
+        if(!o||tried.has(o))continue;tried.add(o);
+        if(await pickLine(o,stopCode))return true;
+      }
+    }
+  }catch(e){log('autoLine/OpenBus',e);}
+  status('info','בודק את המסלולים אחד אחד מול הטופס...');
+  for(const o of lines){if(tried.has(o))continue;tried.add(o);
+    if(tried.size>20)break;
+    if(await pickLine(o,stopCode))return true;}
+  const rd=store().requestDetails;setOpt(rd.linesList1,'','');
+  return false;
+}
 async function pickLine(o,stopCode){
   const rd=store().requestDetails, prev=rd.optionsStationEvent;
   setOpt(rd.linesList1,o.dataCode,o.dataText);log('קו:',o.dataText);
