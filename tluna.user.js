@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.1
+// @version      3.2
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -358,46 +358,75 @@ function count(){const n=$('text').value.length;$('cnt').textContent=`${n}/400`;
 let freeInfo={};
 const DAYS=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
 const ymd=d=>d.toLocaleDateString('en-CA');
+const NUMW={'אחת':1,'אחד':1,'שתיים':2,'שתים':2,'שניים':2,'שתי':2,'שלוש':3,'שלושה':3,'ארבע':4,'ארבעה':4,'חמש':5,'חמישה':5,'שש':6,'שישה':6,'שבע':7,'שבעה':7,'שמונה':8,'תשע':9,'תשעה':9,'עשר':10,'עשרה':10,'אחת עשרה':11,'אחת-עשרה':11,'שתים עשרה':12,'שתים-עשרה':12,'חמש עשרה':15,'עשרים':20,'עשרים וחמש':25,'שלושים':30,'ארבעים':40,'חמישים':50};
+const NUMW_RE=Object.keys(NUMW).sort((a,b)=>b.length-a.length).join('|');
+const MONTHS=['ינואר','פברואר','מרץ','מרס','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+const MONTH_IDX=m=>{const i=MONTHS.indexOf(m);return i<0?-1:(i>=3?i-1:i);};
 function parseFree(txt){
-  let t=' '+String(txt).replace(/[״"]/g,'"').replace(/[׳']/g,"'").replace(/\s+/g,' ')+' ';
-  const out={}, today=new Date();
-  // סוג אירוע
+  let t=' '+String(txt).replace(/[״"]/g,'"').replace(/[׳']/g,"'").replace(/[–—]/g,'-').replace(/\s+/g,' ')+' ';
+  const out={}, now=new Date();
+  const back=days=>ymd(new Date(now-days*864e5));
+  let m;
+  // ----- סוג אירוע (הסדר חשוב: הביטוי הספציפי קודם) -----
   const TYPE_WORDS=[
-    ['לא עצר',/לא\s*עצר|דילג|עבר\s*(על\s*פני|בלי\s*לעצור)|חלף|לא\s*פתח|לא\s*עוצר/],
-    ['עומס',/עמוס|מלא\s*לגמרי|לא\s*(הצלחתי|יכולתי|היה\s*מקום)\s*(לעלות)?|צפוף|לא\s*נתן\s*לעלות/],
-    ['איחור',/איחר|באיחור|מאחר|איחור/],
-    ['הקדמה',/הקדים|מוקדם|לפני\s*הזמן|יצא\s*לפני/],
-    ['לא הגיע',/לא\s*(הגיע|בא|הופיע|היה|יצא)|בוטל|נעלם|לא\s*מגיע/],
+    ['איחור',/לא\s*(הגיע|בא|יצא)\s*בזמן|לא\s*בזמן|לא\s*עמד\s*בלוח\s*הזמנים/],
+    ['לא עצר',/לא\s*(עצר|עוצר|עצרה|נעצר|פתח|פותח|הוריד|נתן\s*לרדת)|דילג|עבר\s*(על\s*פני|בלי\s*לעצור|ליד|את\s*התחנה)|חלף|טס\s*(על\s*פני|ליד)|המשיך\s*(לנסוע|בלי)|התעלם|(סימנתי|נופפתי|הרמתי\s*יד)|עקף\s*את\s*התחנה|לא\s*נכנס\s*לתחנה|ראה\s*אותי\s*ו/],
+    ['עומס',/עמוס|מפוצץ|צפוף|דחוס|סרדינים|מלא\s*(לגמרי|עד\s*אפס|באנשים)|אוטובוס\s*מלא|(אין|לא\s*היה)\s*מקום|לא\s*(הצלחתי|יכולתי|הספקתי)\s*לעלות|לא\s*(נתן|הסכים)\s*(לי\s*)?לעלות|לא\s*העלה|סגר\s*(את\s*)?הדלת\s*בפני/],
+    ['לא הגיע',/לא\s*(הגיע|הגיעה|בא|הופיע|היה|יצא|עבר\s*בכלל|מגיע)|בוטל|בוטלה|נעלם|אף\s*אוטובוס|שום\s*אוטובוס|לא\s*ראיתי\s*(אף\s*)?אוטובוס|ירד\s*מה(אפליקציה|מוביט)|חיכיתי\s*(סתם|לשווא|לחינם)/],
+    ['הקדמה',/הקדים|הקדימה|מוקדם|לפני\s*הזמן|יצא\s*לפני|הגיע\s*לפני|הקדמה|ברח\s*לי/],
+    ['איחור',new RegExp('איחר|איחרה|באיחור|מאחר|איחור|התעכב|עיכוב|הגיע\\s*(מאוחר|רק\\s*ב)|לקח\\s*לו|(חיכיתי|המתנתי|עמדתי)\\s*(\\d|כמעט|יותר|חצי|רבע|שעה|'+NUMW_RE+')')],
   ];
   for(const [k,re] of TYPE_WORDS)if(re.test(t)){out.type=k;break;}
-  const dl=t.match(/(\d{1,3})\s*דק/);if(dl)out.delay=+dl[1];
-  // תאריך
-  let m;
+  // ----- משך איחור/המתנה -----
+  const td=t.replace(/לפני\s*(\d{1,3}|רבע|חצי)?\s*(דק\S*|שעה)/g,' ');
+  if((m=td.match(/שעה\s*וחצי/)))out.delay=90;
+  else if((m=td.match(/(\d{1,3})\s*(דק|ד'|דקות)/)))out.delay=+m[1];
+  else if((m=td.match(new RegExp('('+NUMW_RE+')\\s*דק'))))out.delay=NUMW[m[1]];
+  else if(/רבע\s*שעה/.test(td))out.delay=15;
+  else if(/חצי\s*שעה/.test(td))out.delay=30;
+  else if(/(חיכיתי|המתנתי|איחר|התעכב)\s*(כמעט\s*|יותר\s*מ)?שעה/.test(td))out.delay=60;
+  // ----- תאריך -----
   if((m=t.match(/(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))){
-    let y=m[3]?+m[3]:today.getFullYear();if(y<100)y+=2000;
+    let y=m[3]?+m[3]:now.getFullYear();if(y<100)y+=2000;
     out.date=ymd(new Date(y,+m[2]-1,+m[1]));t=t.replace(m[0],' ');
-  }else if(/שלשום/.test(t))out.date=ymd(new Date(today-2*864e5));
-  else if(/אתמול/.test(t))out.date=ymd(new Date(today-864e5));
-  else if(/היום|הבוקר|הערב/.test(t))out.date=ymd(today);
-  else{const dm=t.match(/(?:ב?יום\s*)(ראשון|שני|שלישי|רביעי|חמישי|שישי)/);
-    if(dm){const back=(today.getDay()-DAYS.indexOf(dm[1])+7)%7;out.date=ymd(new Date(today-back*864e5));}}
-  // קו ותחנה
-  if((m=t.match(/קו\s*(?:מספר\s*)?(\d{1,3})/))){out.line=m[1];t=t.replace(m[0],' ');}
-  if((m=t.match(/תחנה\s*(?:מספר\s*|מס'?\s*)?(\d{4,6})/))||(m=t.match(/\b(\d{5})\b/))){out.stop=m[1];t=t.replace(m[0],' ');}
-  if(!out.line&&(m=t.match(/(?:^|\s)(\d{1,3})(?=\s+(?:לא|איחר|הקדים|עבר|היה))/)))out.line=m[1];
-  // שעה
-  let h=null,mi=0;
-  if((m=t.match(/(\d{1,2}):(\d{2})/))){h=+m[1];mi=+m[2];}
-  else if((m=t.match(/רבע\s*ל-?\s*(\d{1,2})/))){h=+m[1]-1;mi=45;}
-  else if((m=t.match(/(?:בשעה|ב-|ב)\s*(\d{1,2})(?!\d)(?!\s*דק)\s*(וחצי|ורבע|ועשרה|ועשרים|וחמישה)?/))){
-    h=+m[1];mi={'וחצי':30,'ורבע':15,'ועשרה':10,'ועשרים':20,'וחמישה':5}[m[2]]||0;}
-  if(h!==null){
-    if(/בערב|אחה"צ|אחר\s*הצהר|בצהריים/.test(t)&&h<12)h+=12;
-    else if(/בלילה/.test(t)&&h>=7&&h<12)h+=12;
+  }else if((m=t.match(new RegExp('(\\d{1,2})\\s*(?:ב|ל)?('+MONTHS.join('|')+')')))){
+    out.date=ymd(new Date(now.getFullYear(),MONTH_IDX(m[2]),+m[1]));t=t.replace(m[0],' ');
+  }else if((m=t.match(/(?:ה|ב)-?(\d{1,2})\s*(?:ל|ב)חודש/))){
+    out.date=ymd(new Date(now.getFullYear(),now.getMonth(),+m[1]));t=t.replace(m[0],' ');
+  }else if(/שלשום/.test(t))out.date=back(2);
+  else if(/אתמול|אמש/.test(t))out.date=back(1);
+  else if((m=t.match(/לפני\s*(\d|יומיים|שלושה|ארבעה|חמישה)\s*(ימים)?/))&&!/דק|שעה/.test(m[0]+t.slice(t.indexOf(m[0])+m[0].length,t.indexOf(m[0])+m[0].length+6)))
+    out.date=back({'יומיים':2,'שלושה':3,'ארבעה':4,'חמישה':5}[m[1]]||+m[1]);
+  else if(/היום|הבוקר|הערב|הצהריים|עכשיו|הרגע|לפני\s*(רבע|חצי)?\s*שעה|לפני\s*\d+\s*דק/.test(t))out.date=ymd(now);
+  else{const dm=t.match(/(?:ב?יום\s*)(ראשון|שני|שלישי|רביעי|חמישי|שישי|[אבגדהו]')/);
+    if(dm){const map={"א'":0,"ב'":1,"ג'":2,"ד'":3,"ה'":4,"ו'":5};const di=dm[1] in map?map[dm[1]]:DAYS.indexOf(dm[1]);
+      let b=(now.getDay()-di+7)%7;if(/שעבר/.test(t)&&b===0)b=7;
+      out.date=back(b);}}
+  // ----- קו ותחנה -----
+  if((m=t.match(/(?:קו|אוטובוס|באוטובוס|קוו)\s*(?:מספר\s*|מס'?\s*)?(\d{1,3})(?!\d)/))||(m=t.match(/(?:^|\s)ה-?(\d{1,3})(?=\s)/))){out.line=m[1];t=t.replace(m[0],' ');}
+  if((m=t.match(/(?:תחנה|תחנת|קוד\s*תחנה|מספר\s*תחנה)\s*(?:מספר\s*|מס'?\s*|קוד\s*)?(\d{3,6})/))||(m=t.match(/(?:^|\D)(\d{5})(?!\d)/))){out.stop=m[1];t=t.replace(m[1],' ');}
+  if(!out.line&&(m=t.match(/(?:^|\s)(\d{1,3})(?=\s+(?:לא|איחר|הקדים|עבר|היה|של|שיצא|דילג|חלף))/)))out.line=m[1];
+  // ----- שעה -----
+  let h=null,mi=0,rel=false;
+  const MIN={'וחצי':30,'ורבע':15,'ועשרה':10,'ועשרים':20,'וחמישה':5,'ועשרים וחמש':25,'ועשרים וחמישה':25,'וארבעים':40,'וחמישים':50};
+  const MIN_RE='(ועשרים וחמישה|ועשרים וחמש|וחצי|ורבע|ועשרה|ועשרים|וחמישה|וארבעים|וחמישים)';
+  if(/עכשיו|הרגע/.test(t)){h=now.getHours();mi=now.getMinutes();rel=true;}
+  else if((m=t.match(/לפני\s*(\d{1,3}|רבע|חצי)\s*(דק|שעה)/))){const back=m[1]==='רבע'?15:m[1]==='חצי'?30:(/שעה/.test(m[2])?+m[1]*60:+m[1]);
+    const d=new Date(now-back*60000);h=d.getHours();mi=d.getMinutes();rel=true;}
+  else if((m=t.match(/(\d{1,2}):(\d{2})/))){h=+m[1];mi=+m[2];}
+  else if((m=t.match(new RegExp('(רבע|עשרה|עשרים|חמישה)\\s*ל-?\\s*(\\d{1,2}|'+NUMW_RE+')')))){
+    h=(/\d/.test(m[2])?+m[2]:NUMW[m[2]])-1;mi=60-{'רבע':15,'עשרה':10,'עשרים':20,'חמישה':5}[m[1]];}
+  else if((m=t.match(new RegExp('(?:בשעה|ב-|ב)\\s*(\\d{1,2})(?!\\d)(?!\\s*דק)\\s*'+MIN_RE+'?')))){h=+m[1];mi=MIN[m[2]]||0;}
+  else if((m=t.match(new RegExp('(?:בשעה\\s*|ב)('+NUMW_RE+')(?!\\s*דק)\\s*'+MIN_RE+'?(?=\\s|$)')))){h=NUMW[m[1]];mi=MIN[m[2]]||0;}
+  if(h!==null&&rel){out.time=String(h).padStart(2,'0')+':'+String(mi).padStart(2,'0');}
+  else if(h!==null){
+    if(/בערב|אחה"צ|אחר\s*הצהר|אחרי\s*הצהר|בצהריים|הערב/.test(t)&&h<12)h+=12;
+    else if(/בלילה|אמש/.test(t)&&h>=7&&h<12)h+=12;
+    else if(!/בבוקר|הבוקר|בלילה/.test(t)&&h>=1&&h<=5&&!/:/.test(txt))h+=12;   // "ב-3" בלי הקשר = כנראה 15:00
     if(h>=0&&h<24)out.time=String(h).padStart(2,'0')+':'+String(mi).padStart(2,'0');
   }
-  // שעת יציאה או שעת אירוע
-  if(out.time&&/יצא|יציאה|שיוצא|מהמוצא|מהמסוף|מתחנת\s*המוצא|זמן\s*היציאה/.test(t)&&!/יצא\s*לפני/.test(t))out.mode='dep';
+  // ----- שעת יציאה או שעת אירוע -----
+  if(out.time&&/יצא\s*מ|שיצא|שיוצא|יוצא\s*מ|יציאה|מהמוצא|מהמסוף|מתחנת\s*המוצא|מתחנה\s*ראשונה|של\s*(השעה\s*)?\d{1,2}:\d{2}|של\s*ה?-?\d{1,2}(\s|:)/.test(t)&&!/יצא\s*לפני/.test(t))out.mode='dep';
   else if(out.time)out.mode='event';
   return out;
 }
@@ -582,8 +611,8 @@ function initProfiles(){
   cur=curIdx>=0?{...profiles[curIdx]}:{};
   renderProfiles();
   FIELDS.forEach(k=>$(k).oninput=()=>{cur[k]=$(k).value.trim();validate();});
-  $('city').onchange=checkCity;
-  root.querySelectorAll('#gender button').forEach(b=>b.onclick=()=>{cur.gender=b.dataset.g;renderGender();});
+  $('city').onchange=()=>{checkCity();if(store()?.personalDetails)applyPersonal();refreshTodo();};
+  root.querySelectorAll('#gender button').forEach(b=>b.onclick=()=>{cur.gender=b.dataset.g;renderGender();if(store()?.personalDetails)applyPersonal();refreshTodo();});
   $('prof').onchange=()=>{curIdx=+$('prof').value;cur={...profiles[curIdx]};GM_setValue('active',curIdx);renderProfiles();};
   $('newProf').onclick=()=>{curIdx=-1;cur={};renderProfiles();$('firstName').focus();};
   $('saveProf').onclick=()=>{
@@ -596,6 +625,9 @@ function initProfiles(){
     profiles.splice(curIdx,1);GM_setValue('profiles',profiles);curIdx=profiles.length?0:-1;GM_setValue('active',Math.max(curIdx,0));
     cur=curIdx>=0?{...profiles[curIdx]}:{};renderProfiles();status('good','הפרופיל נמחק');};
 }
+function refreshTodo(){const box=$('status').querySelector('.todo');if(!box)return;
+  box.querySelectorAll('span').forEach(sp=>{if((/יישוב/.test(sp.textContent)&&cityCode(cur.city))||(/מגדר/.test(sp.textContent)&&cur.gender))sp.remove();});
+  if(!box.children.length)box.remove();}
 const profName=p=>`${p.firstName||''} ${p.lastName||''}`.trim()||'ללא שם';
 function renderProfiles(){
   $('prof').replaceChildren(...profiles.map((p,i)=>new Option(profName(p),i)),...(curIdx<0?[new Option('פרופיל חדש (לא שמור)',-1)]:[]));
