@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      2.3
+// @version      2.4
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -267,11 +267,7 @@ function draft(){
   if(style==='mine'){$('text').value=clean($('free').value.trim())||ph;$('edited').hidden=true;return count();}
   const late=curType==='איחור'&&freeInfo.delay?`האוטובוס איחר בכ-${freeInfo.delay} דקות.`:ph;
   if(style==='short'){$('text').value=late;$('edited').hidden=true;return count();}
-  let t=`בתאריך ${v.date}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
-  if(r)t+=`\nלפי לוח הזמנים, הנסיעה שיצאה מ${r.origin} בשעה ${hhmm(r.dep)} הייתה אמורה להגיע לתחנה בשעה ${hhmm(r.arr)}.`;
-  else if(v.time)t+=`\nשעת האירוע: ${v.time}.`;
-  if(r?.siri?.vehicle)t+=`\nלפי נתוני SIRI (Open Bus), רכב ${r.siri.vehicle} נצפה כ-${r.siri.dist} מ' מהתחנה בשעה ${r.siri.near}.`;
-  else if(r?.siri?.none)t+=`\nבנתוני SIRI (Open Bus) לא נמצא תיעוד של נסיעה זו בסביבת התחנה.`;
+  let t=`בתאריך ${v.date}${v.time?` בשעה ${v.time}`:''}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
   t+=`\nאבקש לבדוק את האירוע ולקבל מענה.`;
   $('text').value=t;$('edited').hidden=true;count();}
 function count(){const n=$('text').value.length;$('cnt').textContent=`${n}/400`;$('cnt').className=n>400?'bad':'';}
