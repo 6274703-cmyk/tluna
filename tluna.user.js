@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      2.9
+// @version      3.0
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -120,6 +120,7 @@ textarea{resize:vertical;min-height:110px}
 @keyframes pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;background:#fff;font-style:italic}
 .pick{display:block;width:100%;text-align:right;background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;padding:9px 12px;margin-bottom:6px;cursor:pointer;font-size:13px;color:#0f172a}
 .pick:hover{border-color:#14b8a6;background:#f0fdfa}
 .pick b{color:#0f766e}
@@ -196,6 +197,7 @@ const HTML=`
       <div class="card" id="journal"></div>
     </section>
   </main>
+  <footer id="footer"></footer>
 </div>`;
 
 let root,$;
@@ -205,15 +207,57 @@ function buildUI(){
   root.innerHTML=`<style>${CSS}</style>${HTML}`;
   document.documentElement.append(host);
   $=id=>root.getElementById(id);
-  const toggle=open=>{$('panel').classList.toggle('hidden',!open);$('fab').style.display=open?'none':'grid';GM_setValue('open',open);};
+  const toggle=open=>{$('panel').classList.toggle('hidden',!open);$('fab').style.display=open?'none':'grid';GM_setValue('open',open);if(open)shuffleCopy();};
   $('fab').onclick=()=>toggle(true);$('close').onclick=()=>toggle(false);
   toggle(GM_getValue('open',true));
   root.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
     root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
-  initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();
+  initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
+
+
+/* ============================================================
+   מיקרוקופי: כל טקסט נבחר אקראית מכמה נוסחים
+   ============================================================ */
+const MC={
+  btnFill:['יאללה, תמלא בשבילי','מלא את הטופס','תעשה את הבירוקרטיה במקומי'],
+  btnSched:['🗓 מה היה אמור לקרות?','🗓 חפש שוב בלוח הזמנים','🗓 מה הבטיחו לנו?'],
+  btnFind:['📡 ומה קרה באמת?','📡 בדוק מיקום בפועל עכשיו','📡 איפה הוא היה?'],
+  btnLog:['לתייק בארכיון הסבל','שמור ביומן','להוסיף לספר הזיכרונות'],
+  btnExport:['הוצא דו"ח למשרד התחבורה של עצמך','ייצוא CSV','להוריד את כל הסבל לאקסל'],
+  fab:['שוב לא הגיע?','מה הוא עשה הפעם?','תלונה לתחבורה ציבורית'],
+  schedLoad:['מחפש מה האוטובוס הבטיח לך...','מחפש בלוח הזמנים...','בודק מה היה אמור לקרות, תיאורטית...'],
+  siriLoad:['מחפש את האוטובוס. גם הוא, כנראה, מחפש את עצמו...','בודק מיקומי אוטובוסים ליד התחנה, עד דקה...','עוקב אחרי האוטובוס בדיעבד, כמו בלש...'],
+  fillStart:['ממלא טופס ממשלתי בשבילך. אל תודה, זה התפקיד שלי...','ממלא את מסך הפתיחה...','עונה לטופס על שאלות שהוא כבר יודע...'],
+  fillEvent:['ממלא את פרטי האירוע...','מתעד את הטראומה...','כותב לפרוטוקול...'],
+  fillLine:['שואל את משרד התחבורה אם הם מכירים את הקו הזה...','מחפש את הקו במערכת של משרד התחבורה...','מוודא שהקו קיים לפחות על הנייר...'],
+  pickLine:['בוחר קו ותחנה...','מסמן את האשם...'],
+  filledOk:['הטופס מולא! נשאר רק להוכיח שאתה לא רובוט. בניגוד אליי.','הטופס מולא! הבירוקרטיה הובסה (כמעט).','הטופס מולא! משרד התחבורה עוד לא יודע מה מחכה לו.'],
+  filledTodo:['כמעט סיימנו. להשלים:','עוד קצת בירוקרטיה, להשלים:','נשארו כמה פרטים:'],
+  nextSteps:['\nבשלב הבא: קוד SMS, סימון ההסכמה ושליחה. את אלה עושים ידנית.','\nאת קוד ה-SMS, ההסכמה והשליחה משאירים לך. כבוד.'],
+  saved:['נשמר. עוד שורה בספר הזיכרונות.','נשמר ביומן.','תויק בארכיון הסבל.'],
+  dupSaved:['בקשה {ref} כבר ביומן. לא נתלונן פעמיים על אותו דבר. או שכן?','בקשה {ref} כבר שמורה ביומן.'],
+  siriFound:['תפסנו אותו! הרכב עבר ליד התחנה ב-{t}.','הנסיעה נצפתה ליד התחנה ב-{t}.','נמצא! הוא היה ליד התחנה ב-{t}.'],
+  siriNone:['הנסיעה לא נצפתה ליד התחנה. אולי עברה בדרך קיצור.','הנסיעה הזו לא נצפתה ליד התחנה.'],
+  siriNoData:['האוטובוס לא שידר מיקום. אולי התבייש.','אין נתוני מיקום לשעה הזו, אי אפשר להסיק מזה כלום.'],
+  obDown:['גם השרת של המידע על האוטובוסים לא הגיע. אירוני.','Open Bus לא זמין כרגע. אפשר להמשיך בהזנה ידנית.','השרת מתעכב. כנראה תקוע בפקק.'],
+  noRides:['לפי לוח הזמנים אין פה אוטובוס בכלל. לפחות זה עקבי.','לא נמצאו נסיעות של הקו בתחנה הזו בשעות האלה. אפשר להמשיך בהזנה ידנית.'],
+  ridesFound:['נמצאו {n} נסיעות. הקרובה ביותר נבחרה.','{n} נסיעות בלוח הזמנים. בחרתי את הקרובה.'],
+  depEta:['הגעה משוערת לתחנה: {t}. משוערת, כן.','לפי התכנון הוא היה אמור להיות בתחנה ב-{t}.','הגעה משוערת לתחנה: {t}'],
+  noStop:['התחנה {code} לא קיימת. מסתבר שגם תחנות יכולות לא להגיע.','אין תחנה עם המספר {code}'],
+  notStopping:['קו {line} לא עוצר בתחנה {code} ({name}). בדרך כלל זו התלונה, לא הטעות.','קו {line} לא עוצר בתחנה {code} ({name})'],
+  noLine:['קו {line} לא קיים בתאריך הזה. אפילו לא על הנייר.','קו {line} לא נמצא בלוח הזמנים בתאריך הזה'],
+  emptyLog:['עדיין אין תלונות. נסיעות טובות? משהו פה חשוד.','היומן ריק. איזה מזל. או שעוד לא התחלת.'],
+  footer:['אין רכבת? לפחות יש טופס.','תלונה ביום מרחיקה את הייאוש.','זמן המתנה ממוצע לאוטובוס: יותר מזמן מילוי הטופס. בזכותנו.',
+          'כל תלונה היא צעד קטן לנוסע, וצעד קטן עוד יותר למשרד התחבורה.','האוטובוס אולי לא מגיע, אבל התלונה כן.','שמור על קור רוח. וגם על מספר הבקשה.'],
+};
+const mc=(k,v={})=>{const a=MC[k];return a[Math.floor(Math.random()*a.length)].replace(/\{(\w+)\}/g,(_,x)=>v[x]??'');};
+function shuffleCopy(){
+  $('fill').textContent=mc('btnFill');$('sched').textContent=mc('btnSched');$('find').textContent=mc('btnFind');
+  $('log').textContent=mc('btnLog');$('export').textContent=mc('btnExport');$('fab').title=mc('fab');
+  $('footer').textContent=mc('footer');}
 
 /* ---------- הודעות ---------- */
 function status(kind,msg,todo=[]){
@@ -405,10 +449,10 @@ async function validateStop(){
     const [st]=await api('gtfs_stops',{code,date_from:d,date_to:d,limit:1});
     const ls=await lineStops(line,d);
     if(k!==valKey)return;                         // המשתמש כבר שינה משהו
-    if(!ls)return warnStop(`קו ${line} לא נמצא בלוח הזמנים בתאריך הזה`,null,null);
+    if(!ls)return warnStop(mc('noLine',{line}),null,null);
     if(st&&ls.codes.has(code))return $('stopWarn').replaceChildren();   // הכול תקין
-    if(!st)return warnStop(`אין תחנה עם המספר ${code}`,null,ls);
-    warnStop(`קו ${line} לא עוצר בתחנה ${code} (${st.name}, ${st.city})`,st,ls);
+    if(!st)return warnStop(mc('noStop',{code}),null,ls);
+    warnStop(mc('notStopping',{line,code,name:`${st.name}, ${st.city}`}),st,ls);
   }catch{/* Open Bus לא זמין - לא חוסמים */}
 }
 function stopButton(x,extra){const b=document.createElement('button');b.className='pick';
@@ -470,7 +514,7 @@ async function schedule(){
   const line=$('line').value.trim(), stop=$('stopq').value.trim(), d=$('date').value, t=$('time').value;
   if(!line||!/^\d+$/.test(stop)||!d||!t)return status('err','צריך קו, מספר תחנה, תאריך ושעה');
   schedKey=[line,stop,d,t,mode].join('|');
-  status('info','מחפש בלוח הזמנים...');
+  status('info',mc('schedLoad'));
   try{
     const c=israel(d,t);
     const from=mode==='dep'?c:new Date(c-90*60000), to=mode==='dep'?new Date(+c+4*3600000):new Date(+c+90*60000);
@@ -487,9 +531,9 @@ async function schedule(){
       ...rides.map((r,i)=>new Option(`יציאה ${hhmm(r.dep)} → בתחנה ${hhmm(r.arr)} · ${r.op} · ל${r.dest}`,i)));
     if(rides.length)$('ride').value='0';
     rideInfo();draft();
-    if(!rides.length)status('info','לא נמצאו נסיעות של הקו בתחנה הזו בשעות האלה. אפשר להמשיך בהזנה ידנית.');
-    else{status('good',mode==='dep'?`הגעה משוערת לתחנה: ${hhmm(rides[0].arr)}`:`נמצאו ${rides.length} נסיעות. הקרובה ביותר נבחרה.`);maybeSiri();}
-  }catch{status('err','לוח הזמנים של Open Bus לא זמין כרגע. אפשר להמשיך בהזנה ידנית.');}
+    if(!rides.length)status('info',mc('noRides'));
+    else{status('good',mode==='dep'?mc('depEta',{t:hhmm(rides[0].arr)}):mc('ridesFound',{n:rides.length}));maybeSiri();}
+  }catch{status('err',mc('obDown'));}
 }
 
 /* מיקום בפועל: האם הנסיעה הנבחרת עברה ליד התחנה (נתוני SIRI) */
@@ -498,7 +542,7 @@ async function siriCheck(quiet){
   const r=ride();
   if(!r)return status('err','קודם בוחרים נסיעה מלוח הזמנים');
   if(r.checking)return;r.checking=true;rideInfo();
-  if(!quiet)status('info','בודק מיקומי אוטובוסים ליד התחנה, זה יכול לקחת עד דקה...');
+  if(!quiet)status('info',mc('siriLoad'));
   try{
     const dLat=400/111200,dLon=dLat/Math.cos(r.lat*Math.PI/180);
     const pts=await api('siri_vehicle_locations',{recorded_at_time_from:iso(new Date(r.arr-30*60000)),recorded_at_time_to:iso(new Date(+r.arr+30*60000)),
@@ -510,8 +554,8 @@ async function siriCheck(quiet){
     else{const best=mine.map(p=>({p,dist:meters(r,p)})).sort((a,b)=>a.dist-b.dist)[0];
       const at=new Date(best.p.recorded_at_time);r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(at),at,dist:best.dist};}
     r.checking=false;rideInfo();draft();
-    if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?`הנסיעה נצפתה ליד התחנה ב-${r.siri.near}`:r.siri.none?'הנסיעה הזו לא נצפתה ליד התחנה':'אין נתוני מיקום לשעה הזו, אי אפשר להסיק מזה כלום');
-  }catch{r.checking=false;rideInfo();if(!quiet)status('err','הפנייה ל-Open Bus נכשלה או לקחה יותר מדי זמן. נסה שוב.');}
+    if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?mc('siriFound',{t:r.siri.near}):r.siri.none?mc('siriNone'):mc('siriNoData'));
+  }catch{r.checking=false;rideInfo();if(!quiet)status('err',mc('obDown'));}
 }
 
 /* ============================================================
@@ -592,7 +636,7 @@ async function fillForm(){
     if(!s)throw new Error('הטופס עוד לא נטען');
 
     if(step()===0){
-      status('info','ממלא את מסך הפתיחה...');
+      status('info',mc('fillStart'));
       const radio=document.querySelector('input[name^="requestedOption_"][value="1"]');
       if(radio&&!radio.checked)radio.click();await wait(600);
       setOpt(s.serviceLogin.transportMeans,1,'אוטובוס');await wait(1300);
@@ -604,12 +648,12 @@ async function fillForm(){
     }
 
     const rd=s.requestDetails;
-    status('info','ממלא את פרטי האירוע...');
+    status('info',mc('fillEvent'));
     rd.eventDate=v.date;rd.eventHour2=v.time;rd.referenceDetails=clean(v.text);
     if(r?.siri?.vehicle&&/^\d{5,8}$/.test(r.siri.vehicle))rd.busNumber=String(r.siri.vehicle);
     await wait(300);
 
-    status('info','מחפש את הקו במערכת של משרד התחבורה...');
+    status('info',mc('fillLine'));
     rd.lineNumber1='';await wait(250);
     const before=rd.optionsLinesList1;rd.lineNumber1=Number(v.line);
     const lines=await waitFor(()=>rd.optionsLinesList1!==before&&rd.optionsLinesList1?.length&&rd.optionsLinesList1,20000,250);
@@ -626,8 +670,7 @@ async function fillForm(){
 
     applyPersonal(todo);watchSteps();
     status(todo.length?'info':'good',
-      (todo.length?'כמעט סיימנו. להשלים:':'הטופס מולא!')+
-      '\nבשלב הבא: אישור קוד SMS, סימון ההסכמה ושליחה. את אלה עושים ידנית.',todo);
+      (todo.length?mc('filledTodo'):mc('filledOk'))+mc('nextSteps'),todo);
   }catch(e){status('err','המילוי נעצר: '+e.message);log(e);}
   finally{filling=false;setTimeout(()=>clearInterval(tour),15000);}
 }
@@ -650,7 +693,7 @@ function showPicker(lines,stopCode,operator){
   list.forEach(o=>{const b=document.createElement('button');b.className='pick';
     b.innerHTML=`<b></b><small></small>`;b.querySelector('b').textContent=o.operatorName||o.dataText;
     b.querySelector('small').textContent=`${o.originStationName||''} ← ${o.targetStationName||''}`;
-    b.onclick=async()=>{status('info','בוחר קו ותחנה...');const ok=await pickLine(o,stopCode);box.replaceChildren();
+    b.onclick=async()=>{status('info',mc('pickLine'));const ok=await pickLine(o,stopCode);box.replaceChildren();
       status(ok?'good':'info',ok?'הקו והתחנה נבחרו':'הקו נבחר. התחנה לא נמצאה במסלול, צריך לבחור אותה ידנית בטופס',ok?[]:['תחנת האירוע']);};
     card.append(b);});
   box.append(card);
@@ -678,7 +721,7 @@ function watchSteps(){if(watching)return;watching=true;let last=step();
    ============================================================ */
 async function journal(){const log=GM_getValue('log',[]);
   const j=$('journal');j.replaceChildren();
-  if(!log.length){j.textContent='עדיין אין פניות ביומן';return;}
+  if(!log.length){j.textContent=mc('emptyLog');return;}
   log.slice().reverse().forEach(x=>{const e=document.createElement('div');e.className='entry';
     e.textContent=`קו ${x.line} · תחנה ${x.stop} · ${x.type}`;
     const sm=document.createElement('small');sm.textContent=` ${x.date} ${x.time}${x.ref?' · פנייה '+x.ref:''}`;e.append(document.createElement('br'),sm);j.append(e);});}
@@ -697,9 +740,9 @@ function celebrate(n){const m=MILESTONES[n];if(!m)return;
   $('pemoji').textContent=m[0];$('pnum').textContent=`תלונה מספר ${n}`;$('ptext').textContent=m[1];
   $('party').hidden=false;$('pclose').onclick=()=>$('party').hidden=true;}
 function saveLog(){const log=GM_getValue('log',[]);const ref=$('ref').value.trim()||readRequestId();
-  if(ref&&log.some(x=>x.ref===ref))return status('info',`בקשה ${ref} כבר שמורה ביומן`);
+  if(ref&&log.some(x=>x.ref===ref))return status('info',mc('dupSaved',{ref}));
   log.push({...values(),ref,saved:new Date().toISOString()});
-  GM_setValue('log',log);journal();status('good',`נשמר ביומן${ref?' · בקשה '+ref:''} · תלונה מספר ${log.length}`);
+  GM_setValue('log',log);journal();status('good',`${mc('saved')}${ref?' · בקשה '+ref:''} · תלונה מספר ${log.length}`);
   celebrate(log.length);}
 function exportCSV(){const log=GM_getValue('log',[]);const keys=['date','time','dep','line','stop','operator','type','ref','saved','text'];
   const csv='﻿'+[keys,...log.map(x=>keys.map(k=>x[k]))].map(r=>r.map(c=>`"${String(c??'').replace(/^[=+\-@]/,"'$&").replaceAll('"','""')}"`).join(',')).join('\n');
