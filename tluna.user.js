@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.5
+// @version      3.6
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -141,6 +141,49 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 .switch{display:flex;align-items:center;gap:8px;font-size:13px;color:#334155;cursor:pointer;margin:4px 0 10px}
 .switch input{width:auto;margin:0;accent-color:#0f766e;transform:scale(1.2)}
 #cnt{float:left;font-weight:400}
+
+:host([data-theme="dark"]) #panel{background:#0f172a;color:#e2e8f0;box-shadow:0 25px 60px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.06)}
+:host([data-theme="dark"]) .card{background:#1e293b;box-shadow:none;border:1px solid #334155}
+:host([data-theme="dark"]) .card h3,:host([data-theme="dark"]) label{color:#94a3b8}
+:host([data-theme="dark"]) input,:host([data-theme="dark"]) select,:host([data-theme="dark"]) textarea{background:#0f172a;color:#e2e8f0;border-color:#334155}
+:host([data-theme="dark"]) .chip{background:#0f172a;border-color:#334155;color:#cbd5e1}
+:host([data-theme="dark"]) .chip.on{background:#14b8a6;border-color:#14b8a6;color:#042f2e}
+:host([data-theme="dark"]) .seg{background:#0f172a}
+:host([data-theme="dark"]) .seg button{color:#94a3b8}
+:host([data-theme="dark"]) .seg button.on{background:#334155;color:#5eead4}
+:host([data-theme="dark"]) .btn.soft{background:#134e4a;color:#99f6e4}
+:host([data-theme="dark"]) .btn.ghost{background:#334155;color:#e2e8f0}
+:host([data-theme="dark"]) .btn.danger{background:#450a0a;color:#fca5a5}
+:host([data-theme="dark"]) .hint{color:#94a3b8}
+:host([data-theme="dark"]) .hint a,:host([data-theme="dark"]) #rideInfo,:host([data-theme="dark"]) .pick b,:host([data-theme="dark"]) .pnum{color:#5eead4}
+:host([data-theme="dark"]) footer{background:#1e293b;border-top-color:#334155;color:#94a3b8}
+:host([data-theme="dark"]) .pick{background:#0f172a;border-color:#334155;color:#e2e8f0}
+:host([data-theme="dark"]) .pick:hover{background:#134e4a;border-color:#14b8a6}
+:host([data-theme="dark"]) .pick small,:host([data-theme="dark"]) .entry small{color:#94a3b8}
+:host([data-theme="dark"]) .entry{background:#1e293b}
+:host([data-theme="dark"]) .entry.star{background:#422006}
+:host([data-theme="dark"]) .entry .acts button:hover{background:#334155}
+:host([data-theme="dark"]) .pbox{background:#1e293b;color:#e2e8f0}
+:host([data-theme="dark"]) .ptext{color:#e2e8f0}
+:host([data-theme="dark"]) #status.info{background:#0c4a6e;color:#bae6fd}
+:host([data-theme="dark"]) #status.good{background:#14532d;color:#bbf7d0}
+:host([data-theme="dark"]) #status.err{background:#450a0a;color:#fecaca}
+:host([data-theme="dark"]) #status .todo span{background:rgba(255,255,255,.12)}
+:host([data-theme="dark"]) #stopWarn .box{background:#2a0e0e;border-color:#7f1d1d}
+:host([data-theme="dark"]) #stopWarn .box p{color:#cbd5e1}
+:host([data-theme="dark"]) .warn{background:#422006;color:#fde68a}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.stat{background:#fff;border-radius:12px;padding:12px;text-align:center;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+.stat.wide{grid-column:1/-1}
+.stat .n{font-size:24px;font-weight:700;color:#0f766e;line-height:1.1}
+.stat .l{font-size:12px;color:#64748b;margin-top:4px}
+:host([data-theme="dark"]) .stat{background:#1e293b;border:1px solid #334155;box-shadow:none}
+:host([data-theme="dark"]) .stat .n{color:#5eead4}
+:host([data-theme="dark"]) .stat .l{color:#94a3b8}
+.bars{display:flex;align-items:flex-end;gap:4px;height:46px;margin-top:8px}
+.bars .b{flex:1;background:#14b8a6;border-radius:3px 3px 0 0;min-height:3px}
+.bars .bl{font-size:9px;color:#94a3b8;text-align:center;margin-top:3px}
+.themeBtn{background:rgba(255,255,255,.14);border:none;color:#fff;width:32px;height:32px;border-radius:10px;cursor:pointer;font-size:15px;margin-left:4px}
 `;
 const HTML=`
 <button id="fab" title="תלונה לתחבורה ציבורית">${ICON_BUS}</button>
@@ -149,7 +192,7 @@ const HTML=`
   <header>
     <div class="top"><div class="logo">${ICON_BUS}</div>
       <h1>תלונה לתחבורה ציבורית<small id="who">מילוי אוטומטי של הטופס</small></h1>
-      <button class="x" id="close" title="סגור">×</button></div>
+      <button class="themeBtn" id="theme" title="מצב כהה/בהיר" aria-label="מצב כהה או בהיר">🌙</button><button class="x" id="close" title="סגור">×</button></div>
     <div class="tabs"><button class="tab on" data-p="p1">תלונה</button><button class="tab" data-p="p2">פרטים אישיים</button><button class="tab" data-p="p3">יומן</button></div>
   </header>
   <main>
@@ -202,6 +245,7 @@ const HTML=`
 
     <section class="page" id="p3">
       <div class="card"><div class="row"><h3 style="margin:0">פניות שנשלחו</h3><button class="btn ghost" id="export" style="flex:0 0 auto">ייצוא CSV</button></div></div>
+      <div id="stats"></div>
       <div class="seg" id="jfilter" style="margin:0 0 12px"><button data-f="all">הכול</button><button data-f="star">⭐ במעקב</button></div>
       <div class="card" id="journal"></div>
     </section>
@@ -222,6 +266,7 @@ function buildUI(){
   root.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
     root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
+  initTheme();
   initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
@@ -269,6 +314,16 @@ function shuffleCopy(){
   $('fill').textContent=mc('btnFill');$('sched').textContent=mc('btnSched');$('find').textContent=mc('btnFind');
   $('log').textContent=mc('btnLog');$('export').textContent=mc('btnExport');$('fab').title=mc('fab');
   $('footer').textContent=mc('footer');$('pclose').textContent=mc('partyClose');$('free').placeholder=mc('freeHint');}
+
+/* ---------- מצב כהה ---------- */
+function initTheme(){
+  const host=root.host;
+  const apply=t=>{host.setAttribute('data-theme',t);$('theme').textContent=t==='dark'?'☀️':'🌙';};
+  let saved=GM_getValue('theme');
+  if(!saved)saved=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  apply(saved);
+  $('theme').onclick=()=>{const t=host.getAttribute('data-theme')==='dark'?'light':'dark';GM_setValue('theme',t);apply(t);};
+}
 
 /* ---------- הודעות ---------- */
 function status(kind,msg,todo=[]){
@@ -324,7 +379,8 @@ function eventTime(){const r=ride();
 function values(){const r=ride();
   return {type:curType,date:$('date').value.split('-').reverse().join('/'),time:eventTime(),
     operator:r?.op||'',line:$('line').value.trim(),stop:$('stopq').value.trim(),
-    dep:r?hhmm(r.dep):(mode==='dep'?$('time').value:''),text:$('text').value};}
+    dep:r?hhmm(r.dep):(mode==='dep'?$('time').value:''),delay:(curType==='איחור'||curType==='הקדמה')?(freeInfo.delay||computedDelay(r)||0):0,text:$('text').value};}
+function computedDelay(r){try{if(r?.siri?.at)return Math.abs(Math.round((r.siri.at-r.arr)/60000));}catch(e){}return 0;}
 function rideInfo(){const r=ride();
   if(!r){$('rideInfo').textContent=mode==='dep'&&$('time').value?'בלי נסיעה מלוח הזמנים, שעת האירוע תהיה שעת היציאה שהזנת. מומלץ לחפש בלוח הזמנים.':'';return;}
   let t=`${r.op} · מ${r.origin} ל${r.dest}\nיציאה מהמוצא ${hhmm(r.dep)} ← הגעה משוערת לתחנה ${hhmm(r.arr)}`;
@@ -808,7 +864,43 @@ function reuseVerification(ph,digits){
    6. יומן
    ============================================================ */
 let jfilter='all';
+function renderStats(log){
+  const box=$('stats');if(!box)return;box.replaceChildren();
+  if(log.length<2)return;                       // סטטיסטיקה רק כשיש על מה
+  const count=log.length;
+  const byLine={},byType={},byMonth={};let waited=0;
+  for(const x of log){
+    if(x.line)byLine[x.line]=(byLine[x.line]||0)+1;
+    if(x.type)byType[x.type]=(byType[x.type]||0)+1;
+    waited+=Number(x.delay)||0;
+    const mm=(x.date||'').split('/').slice(1).join('/');if(mm)byMonth[mm]=(byMonth[mm]||0)+1;
+  }
+  const top=o=>Object.entries(o).sort((a,b)=>b[1]-a[1])[0];
+  const topLine=top(byLine), topType=top(byType);
+  const grid=document.createElement('div');grid.className='stats';
+  const tile=(n,l,wide)=>{const d=document.createElement('div');d.className='stat'+(wide?' wide':'');
+    d.innerHTML='<div class="n"></div><div class="l"></div>';d.querySelector('.n').textContent=n;d.querySelector('.l').textContent=l;return d;};
+  grid.append(tile(count,'תלונות בסך הכול'));
+  if(topLine)grid.append(tile('קו '+topLine[0],`המוביל בתלונות (${topLine[1]})`));
+  if(waited>0){const hrs=Math.floor(waited/60);grid.append(tile(hrs?`${hrs} שע'`:`${waited} דק'`,'זמן איחור מתועד'));}
+  if(topType)grid.append(tile(topType[0],`הכי שכיח (${topType[1]})`));
+  box.append(grid);
+  // בר לפי חודש (עד 6 אחרונים)
+  const months=Object.entries(byMonth).sort((a,b)=>{const p=x=>x.split('/').reverse().join('');return p(a[0])<p(b[0])?-1:1;}).slice(-6);
+  if(months.length>=2){
+    const max=Math.max(...months.map(m=>m[1]));
+    const wrap=document.createElement('div');wrap.className='card';wrap.style.padding='12px';
+    const h=document.createElement('h3');h.textContent='תלונות לפי חודש';wrap.append(h);
+    const bars=document.createElement('div');bars.className='bars';
+    months.forEach(([m,n])=>{const c=document.createElement('div');c.style.flex='1';
+      const b=document.createElement('div');b.className='b';b.style.height=Math.round(n/max*40+3)+'px';b.title=`${m}: ${n}`;
+      const bl=document.createElement('div');bl.className='bl';bl.textContent=m;
+      c.append(b,bl);bars.append(c);});
+    wrap.append(bars);box.append(wrap);
+  }
+}
 function journal(){const log=GM_getValue('log',[]);
+  renderStats(log);
   const j=$('journal');j.replaceChildren();
   root.querySelectorAll('#jfilter button').forEach(b=>{b.classList.toggle('on',b.dataset.f===jfilter);
     b.onclick=()=>{jfilter=b.dataset.f;journal();};});
