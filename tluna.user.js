@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      2.5
+// @version      2.6
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -268,7 +268,7 @@ function draft(){
   const late=timingPhrase(r)||ph;
   if(style==='short'){$('text').value=late;$('edited').hidden=true;return count();}
   let t=`בתאריך ${v.date}${v.time?` בשעה ${v.time}`:''}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
-  t+=`\nאבקש לבדוק את האירוע ולקבל מענה.`;
+  t+=`\nאודה על טיפולכם.`;
   $('text').value=t;$('edited').hidden=true;count();}
 /* איחור/הקדמה: שעה מתוכננת מול שעה בפועל */
 function timingPhrase(r){
