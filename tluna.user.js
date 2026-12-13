@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      2.8
+// @version      2.9
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -111,6 +111,15 @@ textarea{resize:vertical;min-height:110px}
 #stopWarn .box>div{color:#b91c1c;font-size:13px;font-weight:600;margin-bottom:6px}
 #stopWarn .box p{margin:4px 0 6px;font-size:12.5px;color:#475569}
 #stopWarn .more{background:none;border:none;color:#0f766e;font-weight:600;cursor:pointer;padding:4px 0;font-size:12.5px}
+#party{position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,.55);display:grid;place-items:center;direction:rtl;animation:fade .25s}
+#party[hidden]{display:none}
+.pbox{background:#fff;border-radius:24px;padding:28px 26px 22px;width:340px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.35);animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
+.pemoji{font-size:64px;line-height:1;animation:bounce 1.2s ease-in-out infinite}
+.pnum{font-size:15px;font-weight:700;color:#0f766e;margin:12px 0 6px;letter-spacing:.3px}
+.ptext{font-size:17px;color:#0f172a;line-height:1.55;margin-bottom:18px}
+@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
 .pick{display:block;width:100%;text-align:right;background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;padding:9px 12px;margin-bottom:6px;cursor:pointer;font-size:13px;color:#0f172a}
 .pick:hover{border-color:#14b8a6;background:#f0fdfa}
 .pick b{color:#0f766e}
@@ -126,6 +135,7 @@ textarea{resize:vertical;min-height:110px}
 `;
 const HTML=`
 <button id="fab" title="תלונה לתחבורה ציבורית">${ICON_BUS}</button>
+<div id="party" hidden><div class="pbox"><div class="pemoji" id="pemoji"></div><div class="pnum" id="pnum"></div><div class="ptext" id="ptext"></div><button class="btn primary" id="pclose">תודה, אני ממשיך לסבול</button></div></div>
 <div id="panel" class="hidden">
   <header>
     <div class="top"><div class="logo">${ICON_BUS}</div>
@@ -161,7 +171,7 @@ const HTML=`
         <div class="hint" id="edited" hidden>ערכת את הנוסח ידנית. <a href="#" id="redraft">נסח מחדש</a></div></div>
       <button class="btn primary" id="fill">מלא את הטופס</button>
       <div class="card" style="margin-top:12px"><h3>אחרי השליחה</h3>
-        <div class="row"><input id="ref" placeholder="מספר פנייה"><button class="btn ghost" id="log" style="flex:0 0 auto">שמור ביומן</button></div></div>
+        <div class="row"><input id="ref" placeholder="מספר בקשה (נקלט אוטומטית)"><button class="btn ghost" id="log" style="flex:0 0 auto">שמור ביומן</button></div></div>
     </section>
 
     <section class="page" id="p2">
@@ -201,7 +211,8 @@ function buildUI(){
   root.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
     root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
-  initComplaint();initProfiles();journal();fillCityList();checkVersion();
+  initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();
+  $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
 
 /* ---------- הודעות ---------- */
@@ -671,8 +682,25 @@ async function journal(){const log=GM_getValue('log',[]);
   log.slice().reverse().forEach(x=>{const e=document.createElement('div');e.className='entry';
     e.textContent=`קו ${x.line} · תחנה ${x.stop} · ${x.type}`;
     const sm=document.createElement('small');sm.textContent=` ${x.date} ${x.time}${x.ref?' · פנייה '+x.ref:''}`;e.append(document.createElement('br'),sm);j.append(e);});}
-function saveLog(){const log=GM_getValue('log',[]);log.push({...values(),ref:$('ref').value.trim(),saved:new Date().toISOString()});
-  GM_setValue('log',log);journal();status('good','נשמר ביומן');}
+/* מספר הבקשה שמופיע בראש הטופס ("מספר בקשה: 459735") */
+function readRequestId(){const m=(document.body?.innerText||'').match(/מספר\s*בקשה\s*:?\s*(\d{4,})/);return m?m[1]:'';}
+function watchRequestId(){setInterval(()=>{const id=readRequestId();if(id&&!$('ref').dataset.touched&&$('ref').value!==id)$('ref').value=id;},2000);}
+const MILESTONES={
+  10:  ['🥉','10 תלונות. בקצב הזה הנהגים יתחילו לזהות אותך בתחנה... אם יעצרו בה.'],
+  20:  ['🥈','תלונה עשרים. משרד התחבורה כבר פתח לך תיקייה. קטנה, בינתיים.'],
+  50:  ['🏅','50 תלונות. מישהו במשרד התחבורה מכיר את השם שלך בעל פה, ולא בגלל דברים טובים.'],
+  100: ['🏆','מאה תלונות!!! אילו היה לזה תואר, היית מוסמך בתחבורה ציבורית (התמחות: עמידה בתחנה).'],
+  200: ['👑','200 תלונות. בשלב הזה זה כבר לא תחביב, זו שליחות ציבורית.'],
+  1000:['🚀','1000!!! ספר השיאים בדרך אליך. אגב, גם האוטובוס. כנראה.'],
+};
+function celebrate(n){const m=MILESTONES[n];if(!m)return;
+  $('pemoji').textContent=m[0];$('pnum').textContent=`תלונה מספר ${n}`;$('ptext').textContent=m[1];
+  $('party').hidden=false;$('pclose').onclick=()=>$('party').hidden=true;}
+function saveLog(){const log=GM_getValue('log',[]);const ref=$('ref').value.trim()||readRequestId();
+  if(ref&&log.some(x=>x.ref===ref))return status('info',`בקשה ${ref} כבר שמורה ביומן`);
+  log.push({...values(),ref,saved:new Date().toISOString()});
+  GM_setValue('log',log);journal();status('good',`נשמר ביומן${ref?' · בקשה '+ref:''} · תלונה מספר ${log.length}`);
+  celebrate(log.length);}
 function exportCSV(){const log=GM_getValue('log',[]);const keys=['date','time','dep','line','stop','operator','type','ref','saved','text'];
   const csv='﻿'+[keys,...log.map(x=>keys.map(k=>x[k]))].map(r=>r.map(c=>`"${String(c??'').replace(/^[=+\-@]/,"'$&").replaceAll('"','""')}"`).join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='complaints.csv';a.click();}
