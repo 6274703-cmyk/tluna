@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.7
+// @version      4.8
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -287,10 +287,10 @@ const HTML=`
       <div class="card"><h3>מראה</h3>
         <label class="switch"><input type="checkbox" id="darkToggle"> מצב כהה</label></div>
       <div class="card"><h3>מילוי אוטומטי</h3>
-        <label class="switch"><input type="checkbox" id="autoNext"> לעבור לשלב הבא לבד</label>
-        <label class="switch"><input type="checkbox" id="autoConsent"> לסמן את ההסכמות לבד</label>
-        <label class="switch"><input type="checkbox" id="autoSiri"> לבדוק מיקום בפועל ברקע</label>
-        <label class="switch"><input type="checkbox" id="autoSubmit"> לשלוח את הטופס לבד כשהוא מוכן</label>
+        <label class="switch"><input type="checkbox" id="autoNext"> מעבר אוטומטי לשלב הבא</label>
+        <label class="switch"><input type="checkbox" id="autoConsent"> הסכמות הפרטיות</label>
+        <label class="switch"><input type="checkbox" id="autoSiri"> בדיקת מיקום בפועל ברקע</label>
+        <label class="switch"><input type="checkbox" id="autoSubmit"> שליחת הטופס המלא</label>
         <div class="hint">כבוי: התוסף עוצר לפני השליחה, ואתה שולח. דלוק: הוא שולח לבד, ואם צריך קוד הוא יקפוץ.</div></div>
     </section>
   </main>
