@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.5
+// @version      4.6
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -20,7 +20,6 @@
 (function(){
 'use strict';
 const W = unsafeWindow;
-const FORM_VERSION = '/58/';
 const log = (...a) => console.log('[AutoFill]', ...a);
 
 /* ============================================================
@@ -232,7 +231,6 @@ const HTML=`
     <div class="tabs"><button class="tab on" data-p="p1">תלונה</button><button class="tab" data-p="p2">פרטים אישיים</button><button class="tab" data-p="p3">יומן</button></div>
   </header>
   <main>
-    <div id="ver" class="warn" hidden></div>
     <div id="status"></div>
     <div id="picker"></div>
 
@@ -317,7 +315,7 @@ function buildUI(){
   const showInfo=v=>$('info').hidden=!v;
   $('infoBtn').onclick=()=>showInfo(true);$('iclose').onclick=()=>showInfo(false);$('iok').onclick=()=>showInfo(false);
   initTheme();
-  initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();watchSuccess();shuffleCopy();
+  initComplaint();initProfiles();journal();fillCityList();watchRequestId();watchSuccess();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
 
@@ -1046,10 +1044,6 @@ function exportCSV(){const log=GM_getValue('log',[]);const keys=['date','time','
   const csv='﻿'+[keys,...log.map(x=>keys.map(k=>x[k]))].map(r=>r.map(c=>`"${String(c??'').replace(/^[=+\-@]/,"'$&").replaceAll('"','""')}"`).join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='complaints.csv';a.click();}
 
-function checkVersion(){
-  waitFor(()=>[...document.scripts].find(s=>s.src.includes('/out/js/main.js')),20000).then(sc=>{
-    if(sc&&!sc.src.includes(FORM_VERSION)){$('ver').hidden=false;$('ver').textContent='⚠ הטופס באתר עודכן לגרסה חדשה. ייתכן שחלק מהמילוי לא יעבוד.';}});
-}
 
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',buildUI);else buildUI();
 })();
