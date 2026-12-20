@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.4
+// @version      4.5
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -113,6 +113,22 @@ textarea{resize:vertical;min-height:110px}
 #stopWarn .more{background:none;border:none;color:#0f766e;font-weight:600;cursor:pointer;padding:4px 0;font-size:12.5px}
 #party{position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,.55);display:grid;place-items:center;direction:rtl;animation:fade .25s}
 #party[hidden]{display:none}
+#info{position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,.55);display:grid;place-items:center;direction:rtl;animation:fade .25s;padding:16px}
+#info[hidden]{display:none}
+.ibox{background:#fff;border-radius:20px;padding:18px;width:360px;max-height:85vh;overflow:auto;box-shadow:0 30px 80px rgba(0,0,0,.35);animation:pop .4s cubic-bezier(.2,1.4,.4,1)}
+.ihead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.ihead b{font-size:17px;color:#0f766e}
+.ihead .x{background:#f1f5f9;color:#334155}
+.ibody p{margin:6px 0 8px;font-size:13.5px;color:#334155}
+.ibody ul{margin:0 0 10px;padding-inline-start:18px;font-size:13px;color:#475569;line-height:1.7}
+.ipriv{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:10px 12px;font-size:12.5px;color:#065f46;line-height:1.6}
+.ibox .btn.primary{margin-top:12px}
+:host([data-theme="dark"]) .ibox{background:#1e293b;color:#e2e8f0}
+:host([data-theme="dark"]) .ihead b{color:#5eead4}
+:host([data-theme="dark"]) .ihead .x{background:#334155;color:#e2e8f0}
+:host([data-theme="dark"]) .ibody p{color:#cbd5e1}
+:host([data-theme="dark"]) .ibody ul{color:#94a3b8}
+:host([data-theme="dark"]) .ipriv{background:#064e3b;border-color:#065f46;color:#bbf7d0}
 .pbox{background:#fff;border-radius:24px;padding:28px 26px 22px;width:340px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.35);animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
 .pemoji{font-size:64px;line-height:1;animation:bounce 1.2s ease-in-out infinite}
 .pnum{font-size:15px;font-weight:700;color:#0f766e;margin:12px 0 6px;letter-spacing:.3px}
@@ -188,11 +204,31 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 const HTML=`
 <button id="fab" title="תלונה לתחבורה ציבורית">${ICON_BUS}</button>
 <div id="party" hidden><div class="pbox"><div class="pemoji" id="pemoji"></div><div class="pnum" id="pnum"></div><div class="ptext" id="ptext"></div><button class="btn primary" id="pclose">תודה, אני ממשיך לסבול</button></div></div>
+<div id="info" hidden><div class="ibox">
+  <div class="ihead"><b>מה התוסף עושה</b><button class="x" id="iclose" title="סגור">×</button></div>
+  <div class="ibody">
+    <p>התוסף ממלא בשבילך את טופס הפנייה לרשות הארצית לתחבורה ציבורית:</p>
+    <ul>
+      <li>מבין תיאור חופשי בעברית ומחלץ קו, תחנה, תאריך, שעה וסוג אירוע.</li>
+      <li>מוצא בלוח הזמנים (Open Bus) את הנסיעה ואת שעת ההגעה המשוערת לתחנה.</li>
+      <li>בודק אם האוטובוס נצפה ליד התחנה בפועל, לשעה מדויקת ומספר רכב.</li>
+      <li>מזהה את המסלול לפי מספר התחנה ובוחר קו ותחנה בטופס.</li>
+      <li>ממלא פרטים אישיים מפרופיל שמור, מסמן הסכמות, ושומר אימות טלפון לשימוש חוזר.</li>
+      <li>שומר יומן של כל הפניות, עם סטטיסטיקה ומעקב.</li>
+    </ul>
+    <div class="ipriv">
+      <b>פרטיות</b><br>
+      התוסף לא אוסף שום מידע ולא שולח אותו לאף אחד. כל המידע, הפרופיל, היומן ומזהה האימות, נשמר רק במחשב הזה (באחסון של Tampermonkey).
+      הפניות היחידות החוצה הן ללוח הזמנים של Open Bus (מספר קו, תחנה, תאריך ושעה בלבד, בלי פרטים אישיים), ולטופס של משרד התחבורה עצמו שאתה ממלא.
+    </div>
+  </div>
+  <button class="btn primary" id="iok">הבנתי</button>
+</div></div>
 <div id="panel" class="hidden">
   <header>
     <div class="top"><div class="logo">${ICON_BUS}</div>
       <h1>תלונה לתחבורה ציבורית<small id="who">מילוי אוטומטי של הטופס</small></h1>
-      <button class="themeBtn" id="settingsBtn" title="הגדרות" aria-label="הגדרות">⚙️</button><button class="x" id="close" title="סגור">×</button></div>
+      <button class="themeBtn" id="infoBtn" title="מידע" aria-label="מידע">ℹ️</button><button class="themeBtn" id="settingsBtn" title="הגדרות" aria-label="הגדרות">⚙️</button><button class="x" id="close" title="סגור">×</button></div>
     <div class="tabs"><button class="tab on" data-p="p1">תלונה</button><button class="tab" data-p="p2">פרטים אישיים</button><button class="tab" data-p="p3">יומן</button></div>
   </header>
   <main>
@@ -278,6 +314,8 @@ function buildUI(){
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
   $('settingsBtn').onclick=()=>{root.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id==='p4'));};
+  const showInfo=v=>$('info').hidden=!v;
+  $('infoBtn').onclick=()=>showInfo(true);$('iclose').onclick=()=>showInfo(false);$('iok').onclick=()=>showInfo(false);
   initTheme();
   initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();watchSuccess();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
