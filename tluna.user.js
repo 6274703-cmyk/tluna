@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.0
+// @version      4.1
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -222,7 +222,10 @@ const HTML=`
         <textarea id="text"></textarea>
         <div class="hint" id="edited" hidden>ערכת את הנוסח ידנית. <a href="#" id="redraft">נסח מחדש</a></div></div>
       <button class="btn primary" id="fill">מלא את הטופס</button>
-      <div class="card" style="margin-top:12px"><h3>אחרי השליחה</h3>
+      <div class="card" style="margin-top:12px"><h3>הגדרות מילוי</h3>
+        <label class="switch"><input type="checkbox" id="autoNext"> מעבר אוטומטי לשלב הבא</label>
+        <label class="switch"><input type="checkbox" id="autoConsent"> סימון אוטומטי של ההסכמות</label></div>
+      <div class="card"><h3>אחרי השליחה</h3>
         <div class="row"><input id="ref" placeholder="מספר בקשה (נקלט אוטומטית)"><button class="btn ghost" id="log" style="flex:0 0 auto">שמור ביומן</button></div></div>
     </section>
 
@@ -357,6 +360,10 @@ function initComplaint(){
   $('date').addEventListener('change',autoValidate);
   $('autoSiri').checked=GM_getValue('autoSiri',true);
   $('autoSiri').onchange=()=>{GM_setValue('autoSiri',$('autoSiri').checked);if($('autoSiri').checked)maybeSiri();};
+  $('autoNext').checked=GM_getValue('autoNext',true);
+  $('autoNext').onchange=()=>GM_setValue('autoNext',$('autoNext').checked);
+  $('autoConsent').checked=GM_getValue('autoConsent',true);
+  $('autoConsent').onchange=()=>GM_setValue('autoConsent',$('autoConsent').checked);
   let ft;$('free').oninput=()=>{clearTimeout(ft);ft=setTimeout(applyFree,600);};
   $('ride').onchange=()=>{rideInfo();draft();maybeSiri();};
   $('text').oninput=()=>{edited=true;$('edited').hidden=false;count();};
@@ -770,6 +777,11 @@ async function fillForm(){
 
     applyPersonal(todo);watchSteps();
     lastComplaint=values();
+    // מעבר אוטומטי לשלב הפרטים האישיים (לא שולח, עוצר לפני "שליחה")
+    if(GM_getValue('autoNext',true)&&step()===1&&!todo.some(t=>/קו|תחנה|רשימת/.test(t))){
+      await wait(500);clickButton('לשלב הבא');
+      if(await waitFor(()=>step()>=2,8000)){await wait(1000);closeTour();applyPersonal([]);}
+    }
     status(todo.length?'info':'good',
       (todo.length?mc('filledTodo'):mc('filledOk'))+mc('nextSteps'),todo);
   }catch(e){status('err','המילוי נעצר: '+e.message);log(e);}
@@ -834,6 +846,10 @@ function applyPersonal(todo=[]){
   if(cur.gender&&!pd.clientGender.dataCode)setOpt(pd.clientGender,cur.gender,cur.gender==='1'?'זכר':'נקבה');
   const cc=cityCode(cur.city);
   if(cc&&!pd.clientCity.dataCode)setOpt(pd.clientCity,cc,cur.city.trim());
+  if(GM_getValue('autoConsent',true)){
+    if('clientContact2'in pd&&!pd.clientContact2)pd.clientContact2=true;   // הסכמה לרישום (חובה)
+    if('clientContact'in pd&&!pd.clientContact)pd.clientContact=true;      // הסכמה לדיוור
+  }
   if(!cur.gender)todo.push('מגדר');
   if(!cc)todo.push('יישוב מגורים');
 }
