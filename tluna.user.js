@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.9
+// @version      5.0
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -105,7 +105,16 @@ textarea{resize:vertical;min-height:110px}
 #status .todo{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #status .todo span{background:rgba(255,255,255,.7);border-radius:999px;padding:3px 10px;font-size:12.5px}
 .hint a{color:#0f766e;font-weight:600}
-#rideInfo{margin-top:6px;margin-bottom:10px;font-size:12.5px;color:#0f766e;white-space:pre-wrap}
+#rideInfo{margin-top:6px}
+.evbox{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-bottom:4px}
+.evrow{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:3px 0;line-height:1.5}
+.evtag{flex:0 0 auto;font-size:11px;font-weight:700;border-radius:6px;padding:2px 8px;margin-top:1px}
+.evtag.plan{background:#e0f2fe;color:#075985}
+.evtag.real{background:#dcfce7;color:#166534}
+.evmuted{color:#94a3b8}
+.evverdict{margin-top:8px;border-radius:9px;padding:7px 10px;font-size:12.5px;font-weight:600}
+.evverdict.ok{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+.evverdict.warn{background:#fffbeb;color:#b45309;border:1px solid #fde68a}
 #stopWarn .box{background:#fef2f2;border:1.5px solid #fecaca;border-radius:12px;padding:10px;margin:-2px 0 10px}
 #stopWarn .box>div{color:#b91c1c;font-size:13px;font-weight:600;margin-bottom:6px}
 #stopWarn .box p{margin:4px 0 6px;font-size:12.5px;color:#475569}
@@ -192,6 +201,11 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 :host([data-theme="dark"]) #stopWarn .box p{color:#cbd5e1}
 :host([data-theme="dark"]) #dateWarn .box{background:#2a1a05;border-color:#78541a}
 :host([data-theme="dark"]) #dateWarn .box p{color:#cbd5e1}
+:host([data-theme="dark"]) .evbox{background:#0f1b2a;border-color:#243344}
+:host([data-theme="dark"]) .evtag.plan{background:#0c2d44;color:#7dd3fc}
+:host([data-theme="dark"]) .evtag.real{background:#0c2e1a;color:#86efac}
+:host([data-theme="dark"]) .evverdict.ok{background:#0c2e1a;color:#86efac;border-color:#14532d}
+:host([data-theme="dark"]) .evverdict.warn{background:#2a1a05;color:#fde68a;border-color:#78541a}
 :host([data-theme="dark"]) .warn{background:#422006;color:#fde68a}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
 .stat{background:#fff;border-radius:12px;padding:12px;text-align:center;box-shadow:0 1px 3px rgba(15,23,42,.08)}
@@ -252,10 +266,9 @@ const HTML=`
         <div id="dateWarn"></div>
         <label>השעה שאני יודע<div class="seg" id="mode"><button data-m="event">שעת האירוע בתחנה</button><button data-m="dep">שעת יציאה מהמוצא</button></div></label>
         <label id="timeLbl">שעת האירוע<input id="time" type="time"></label>
-        <button class="btn soft" id="sched" style="width:100%">🗓 חפש שוב בלוח הזמנים</button>
-        <label style="margin-top:10px">נסיעה<select id="ride"><option value="">— הזנה ידנית (בלי נסיעה מלוח הזמנים) —</option></select></label>
-        <div class="hint" id="rideInfo"></div>
-        <button class="btn ghost" id="find" style="width:100%">📡 בדוק מיקום בפועל עכשיו</button>
+        <label style="margin-top:4px">איזו נסיעה של הקו<select id="ride"><option value="">— הזנה ידנית (בלי נסיעה מלוח הזמנים) —</option></select></label>
+        <button class="btn soft" id="check" style="width:100%">🔎 בדיקת האירוע</button>
+        <div id="rideInfo"></div>
       </div>
       <div class="card"><h3>תוכן הפנייה <span id="cnt"></span></h3>
         <div class="seg" id="style" style="margin:0 0 8px"><button data-s="short">קצר</button><button data-s="long">מפורט</button><button data-s="mine">הטקסט שלי</button></div>
@@ -296,7 +309,8 @@ const HTML=`
       <div class="card"><h3>מילוי אוטומטי</h3>
         <label class="switch"><input type="checkbox" id="autoNext"> מעבר אוטומטי לשלב הבא</label>
         <label class="switch"><input type="checkbox" id="autoConsent"> הסכמות הפרטיות</label>
-        <label class="switch"><input type="checkbox" id="autoSiri"> בדיקת מיקום בפועל ברקע</label>
+        <label class="switch"><input type="checkbox" id="autoCheck"> בדיקת האירוע אוטומטית</label>
+        <div class="hint" style="margin:-4px 0 8px">משווה את המתוכנן (לוח הזמנים) מול מה שקרה בפועל (מיקומי ה-GPS), ברקע, ברגע שיש קו, תחנה, תאריך ושעה.</div>
         <label class="switch"><input type="checkbox" id="autoSubmit"> שליחת הטופס המלא</label>
         <div class="hint">כבוי: התוסף עוצר לפני השליחה, ואתה שולח. דלוק: הוא שולח לבד, ואם צריך קוד הוא יקפוץ.</div></div>
     </section>
@@ -332,8 +346,7 @@ function buildUI(){
    ============================================================ */
 const MC={
   btnFill:['יאללה, תמלא בשבילי','מלא את הטופס','תעשה את הבירוקרטיה במקומי','שגר את התלונה למסלול','תן לי לעשות את זה','הפעל מצב אזרח מודאג','מילוי אוטומטי, כי לפחות משהו פה צריך להיות אוטומטי'],
-  btnSched:['🗓 מה היה אמור לקרות?','🗓 חפש שוב בלוח הזמנים','🗓 מה הבטיחו לנו?','🗓 בוא נראה מה הם הבטיחו','🗓 תביא את לוח הזמנים (הדמיוני)','🗓 בדוק את התיאוריה'],
-  btnFind:['📡 ומה קרה באמת?','📡 בדוק מיקום בפועל עכשיו','📡 איפה הוא היה?','📡 תביא ראיות','📡 הפעל מצב בלש','📡 איפה הוא הסתובב?'],
+  btnCheck:['🔎 בדיקת האירוע','🔎 מה הבטיחו מול מה שקרה?','🔎 בוא נבדוק מה באמת קרה','🔎 התיאוריה מול המציאות','🔎 מתוכנן מול בפועל','🔎 תביא ראיות'],
   btnLog:['לתייק בארכיון הסבל','שמור ביומן','להוסיף לספר הזיכרונות','לתעד לדורות הבאים','להנציח','להוסיף לתיק'],
   btnExport:['הוצא דו"ח למשרד התחבורה של עצמך','ייצוא CSV','להוריד את כל הסבל לאקסל','להוריד את התיק המלא','ייצוא לאקסל, לזיכרון נצח','ראיות לבית הדין של ההיסטוריה'],
   fab:['שוב לא הגיע?','מה הוא עשה הפעם?','תלונה לתחבורה ציבורית','קרה משהו בדרך?','נו, מה עכשיו?','בא לך להתלונן? אני פה','עוד יום, עוד תחנה'],
@@ -366,7 +379,7 @@ const MC={
 };
 const mc=(k,v={})=>{const a=MC[k];return a[Math.floor(Math.random()*a.length)].replace(/\{(\w+)\}/g,(_,x)=>v[x]??'');};
 function shuffleCopy(){
-  $('fill').textContent=mc('btnFill');$('sched').textContent=mc('btnSched');$('find').textContent=mc('btnFind');
+  $('fill').textContent=mc('btnFill');$('check').textContent=mc('btnCheck');
   $('log').textContent=mc('btnLog');$('export').textContent=mc('btnExport');$('fab').title=mc('fab');
   $('footer').textContent=mc('footer');$('pclose').textContent=mc('partyClose');$('free').placeholder=mc('freeHint');}
 
@@ -420,8 +433,8 @@ function initComplaint(){
   for(const id of ['line','stopq'])$(id).oninput=()=>{autoSchedule();autoValidate();};
   $('date').addEventListener('change',()=>{dateAck=false;checkDate();autoValidate();});
   checkDate();
-  $('autoSiri').checked=GM_getValue('autoSiri',true);
-  $('autoSiri').onchange=()=>{GM_setValue('autoSiri',$('autoSiri').checked);if($('autoSiri').checked)maybeSiri();};
+  $('autoCheck').checked=GM_getValue('autoCheck',GM_getValue('autoSiri',true));
+  $('autoCheck').onchange=()=>{GM_setValue('autoCheck',$('autoCheck').checked);if($('autoCheck').checked){autoSchedule();maybeSiri();}};
   $('autoNext').checked=GM_getValue('autoNext',true);
   $('autoNext').onchange=()=>GM_setValue('autoNext',$('autoNext').checked);
   $('autoConsent').checked=GM_getValue('autoConsent',true);
@@ -432,7 +445,7 @@ function initComplaint(){
   $('ride').onchange=()=>{rideInfo();draft();maybeSiri();};
   $('text').oninput=()=>{edited=true;$('edited').hidden=false;count();};
   $('redraft').onclick=e=>{e.preventDefault();edited=false;draft();};
-  $('sched').onclick=schedule;$('find').onclick=()=>{const r=ride();if(r)r.siri=null;siriCheck(false);};$('fill').onclick=fillForm;
+  $('check').onclick=runEventCheck;$('fill').onclick=fillForm;
   $('log').onclick=saveLog;$('export').onclick=exportCSV;
   renderMode();renderStyle();draft();
 }
@@ -452,14 +465,47 @@ function values(){const r=ride();
     operator:r?.op||'',line:$('line').value.trim(),stop:$('stopq').value.trim(),
     dep:r?hhmm(r.dep):(mode==='dep'?$('time').value:''),delay:(curType==='איחור'||curType==='הקדמה')?(freeInfo.delay||computedDelay(r)||0):0,text:$('text').value};}
 function computedDelay(r){try{if(r?.siri?.at)return Math.abs(Math.round((r.siri.at-r.arr)/60000));}catch(e){}return 0;}
-function rideInfo(){const r=ride();
-  if(!r){$('rideInfo').textContent=mode==='dep'&&$('time').value?'בלי נסיעה מלוח הזמנים, שעת האירוע תהיה שעת היציאה שהזנת. מומלץ לחפש בלוח הזמנים.':'';return;}
-  let t=`${r.op} · מ${r.origin} ל${r.dest}\nיציאה מהמוצא ${hhmm(r.dep)} ← הגעה משוערת לתחנה ${hhmm(r.arr)}`;
-  if(r.siri?.vehicle)t+=`\n📡 רכב ${r.siri.vehicle} נצפה ליד התחנה ב-${r.siri.near} (${r.siri.dist} מ')`;
-  else if(r.siri?.none)t+='\n📡 הנסיעה לא נצפתה ליד התחנה בנתוני Open Bus';
-  else if(r.siri?.nodata)t+='\n📡 אין נתוני מיקום לשעה הזו';
-  else if(r.checking)t+='\n📡 בודק מיקום בפועל ברקע...';
-  $('rideInfo').textContent=t;}
+function rideInfo(){const box=$('rideInfo');if(!box)return;box.replaceChildren();
+  const r=ride();
+  if(!r){if(mode==='dep'&&$('time').value){const h=document.createElement('div');h.className='hint';h.textContent='בלי נסיעה מלוח הזמנים, שעת האירוע תהיה שעת היציאה שהזנת. מומלץ ללחוץ "בדיקת האירוע".';box.appendChild(h);}return;}
+  const card=document.createElement('div');card.className='evbox';
+  const atOrigin=r.stopName&&r.origin&&r.stopName.trim()===r.origin.trim();
+  const row=(cls,tag,txt,muted)=>{const d=document.createElement('div');d.className='evrow';
+    const a=document.createElement('span');a.className='evtag '+cls;a.textContent=tag;
+    const b=document.createElement('span');if(muted)b.className='evmuted';b.textContent=txt;
+    d.append(a,b);return d;};
+  // מתוכנן — מלוח הזמנים
+  card.appendChild(row('plan','מתוכנן',
+    atOrigin?`יצא מ${r.origin} ב-${hhmm(r.dep)} (${r.op}, לכיוון ${r.dest})`
+            :`יצא מ${r.origin} ב-${hhmm(r.dep)}, אמור להגיע לתחנה ב-${hhmm(r.arr)} (${r.op}, לכיוון ${r.dest})`));
+  // בפועל — ממיקומי ה-GPS
+  let rt,muted=false;
+  if(r.checking)rt='בודק מול נתוני המיקום...';
+  else if(r.siri?.vehicle)rt=`נצפה ליד התחנה ב-${r.siri.near} · רכב ${r.siri.vehicle} (${r.siri.dist} מ')`;
+  else if(r.siri?.none)rt='לא נצפה ליד התחנה בנתוני המיקום';
+  else if(r.siri?.nodata)rt='אין נתוני מיקום לשעה זו';
+  else{rt='טרם נבדק — לחץ "בדיקת האירוע"';muted=true;}
+  card.appendChild(row('real','בפועל',rt,muted));
+  const vd=verdict(r);
+  if(vd){const v=document.createElement('div');v.className='evverdict '+vd.cls;v.textContent=vd.text;card.appendChild(v);}
+  box.appendChild(card);}
+/* משפט מסקנה: האם מה שנמצא בפועל תומך בסוג התלונה שנבחר */
+function verdict(r){
+  if(!r||r.checking)return null;const s=r.siri;if(!s)return null;
+  if(curType==='לא הגיע'){
+    if(s.none)return{cls:'ok',text:'✓ מתאים ל"לא הגיע": האוטובוס לא נצפה ליד התחנה.'};
+    if(s.vehicle)return{cls:'warn',text:`⚠ שים לב: האוטובוס כן נצפה ליד התחנה ב-${s.near} — ייתכן שכן הגיע.`};
+    return null;}
+  if(curType==='לא עצר'){
+    if(s.vehicle)return{cls:'ok',text:`✓ מתאים ל"לא עצר": האוטובוס נצפה חולף ליד התחנה ב-${s.near}.`};
+    if(s.none)return{cls:'warn',text:'⚠ האוטובוס לא נצפה ליד התחנה בנתונים — קשה לבסס "לא עצר".'};
+    return null;}
+  if(curType==='איחור'||curType==='הקדמה'){
+    if(!s.at)return null;const diff=Math.round((s.at-r.arr)/60000);
+    if(diff>0)return{cls:diff>=2?'ok':'warn',text:`היה אמור ${hhmm(r.arr)}, בפועל ${s.near} — איחור של כ-${diff} דקות.`};
+    if(diff<0)return{cls:-diff>=2?'ok':'warn',text:`היה אמור ${hhmm(r.arr)}, בפועל ${s.near} — הקדמה של כ-${-diff} דקות.`};
+    return{cls:'warn',text:`היה אמור ${hhmm(r.arr)}, בפועל ${s.near} — בערך בזמן.`};}
+  return null;}
 function draft(){
   if(edited)return count();
   const r=ride(), v=values(), ph=TYPES[curType].phrase;
@@ -675,10 +721,11 @@ const ends=ln=>{const [o,d]=String(ln||'').split('<->');const c=x=>(x||'').repla
 /* לוח זמנים: כל הנסיעות של הקו שעוברות בתחנה, עם שעת יציאה מהמוצא ושעת הגעה לתחנה */
 let schedKey='', schedTimer;
 function autoSchedule(){clearTimeout(schedTimer);schedTimer=setTimeout(()=>{
+  if(!$('autoCheck')?.checked)return;
   const k=[$('line').value.trim(),$('stopq').value.trim(),$('date').value,$('time').value,mode].join('|');
   if(k===schedKey||!/^\d{1,3}$/.test($('line').value.trim())||!/^\d{4,6}$/.test($('stopq').value.trim())||!$('date').value||!$('time').value)return;
   schedKey=k;schedule();},700);}
-async function schedule(){
+async function schedule(fromManual){
   const line=$('line').value.trim(), stop=$('stopq').value.trim(), d=$('date').value, t=$('time').value;
   if(!line||!/^\d+$/.test(stop)||!d||!t)return status('err','צריך קו, מספר תחנה, תאריך ושעה');
   schedKey=[line,stop,d,t,mode].join('|');
@@ -700,12 +747,19 @@ async function schedule(){
     if(rides.length)$('ride').value='0';
     rideInfo();draft();
     if(!rides.length)status('info',mc('noRides'));
-    else{status('good',mode==='dep'?mc('depEta',{t:hhmm(rides[0].arr)}):mc('ridesFound',{n:rides.length}));maybeSiri();}
+    else{status('good',mode==='dep'?mc('depEta',{t:hhmm(rides[0].arr)}):mc('ridesFound',{n:rides.length}));if(!fromManual)maybeSiri();}
   }catch{status('err',mc('obDown'));}
 }
 
 /* מיקום בפועל: האם הנסיעה הנבחרת עברה ליד התחנה (נתוני SIRI) */
-function maybeSiri(){const r=ride();if(r&&!r.siri&&!r.checking&&$('autoSiri').checked)siriCheck(true);}
+function maybeSiri(){const r=ride();if(r&&!r.siri&&!r.checking&&$('autoCheck')?.checked)siriCheck(true);}
+/* בדיקת האירוע הידנית: מחפש בלוח הזמנים ואז בודק את המיקום בפועל של הנסיעה שנבחרה */
+async function runEventCheck(){
+  await schedule(true);
+  const r=ride();if(!r)return;
+  r.siri=null;r.checking=false;
+  await siriCheck(false);
+}
 async function siriCheck(quiet){
   const r=ride();
   if(!r)return status('err','קודם בוחרים נסיעה מלוח הזמנים');
