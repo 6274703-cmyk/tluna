@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.8
+// @version      3.9
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -843,7 +843,7 @@ function watchSteps(){if(watching)return;watching=true;let last=step();
 
 /* שימוש חוזר באימות הטלפון: שומרים מזהה אימות אמיתי שהמשתמש הנפיק,
    ומנסים אותו בתלונה הבאה. השרת מחליט אם הוא עדיין בתוקף. */
-const VERIFY_MAX_AGE=6*3600*1000;   // 6 שעות
+const VERIFY_MAX_AGE=30*24*3600*1000;   // 30 יום (השרת מחליט אם עדיין בתוקף; אם לא, נופלים חזרה לקוד)
 try{unsafeWindow.__tlunaVerify=()=>{const v=GM_getValue('verify');return v?{phone3:String(v.phone).slice(-3),ageMin:Math.round((Date.now()-v.at)/60000),expired:Date.now()-v.at>VERIFY_MAX_AGE}:null;};}catch(e){}
 function captureVerification(){
   const ph=store()?.personalDetails?.clientPhone;if(!ph)return;
