@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.2
+// @version      4.4
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -192,7 +192,7 @@ const HTML=`
   <header>
     <div class="top"><div class="logo">${ICON_BUS}</div>
       <h1>תלונה לתחבורה ציבורית<small id="who">מילוי אוטומטי של הטופס</small></h1>
-      <button class="themeBtn" id="theme" title="מצב כהה/בהיר" aria-label="מצב כהה או בהיר">🌙</button><button class="x" id="close" title="סגור">×</button></div>
+      <button class="themeBtn" id="settingsBtn" title="הגדרות" aria-label="הגדרות">⚙️</button><button class="x" id="close" title="סגור">×</button></div>
     <div class="tabs"><button class="tab on" data-p="p1">תלונה</button><button class="tab" data-p="p2">פרטים אישיים</button><button class="tab" data-p="p3">יומן</button></div>
   </header>
   <main>
@@ -214,7 +214,6 @@ const HTML=`
         <button class="btn soft" id="sched" style="width:100%">🗓 חפש שוב בלוח הזמנים</button>
         <label style="margin-top:10px">נסיעה<select id="ride"><option value="">— הזנה ידנית (בלי נסיעה מלוח הזמנים) —</option></select></label>
         <div class="hint" id="rideInfo"></div>
-        <label class="switch"><input type="checkbox" id="autoSiri"> לבדוק מיקום בפועל ברקע (שעה מדויקת ומספר רכב)</label>
         <button class="btn ghost" id="find" style="width:100%">📡 בדוק מיקום בפועל עכשיו</button>
       </div>
       <div class="card"><h3>תוכן הפנייה <span id="cnt"></span></h3>
@@ -222,10 +221,7 @@ const HTML=`
         <textarea id="text"></textarea>
         <div class="hint" id="edited" hidden>ערכת את הנוסח ידנית. <a href="#" id="redraft">נסח מחדש</a></div></div>
       <button class="btn primary" id="fill">מלא את הטופס</button>
-      <div class="card" style="margin-top:12px"><h3>הגדרות מילוי</h3>
-        <label class="switch"><input type="checkbox" id="autoNext"> מעבר אוטומטי לשלב הבא</label>
-        <label class="switch"><input type="checkbox" id="autoConsent"> סימון אוטומטי של ההסכמות</label></div>
-      <div class="card"><h3>אחרי השליחה</h3>
+      <div class="card" style="margin-top:12px"><h3>אחרי השליחה</h3>
         <div class="row"><input id="ref" placeholder="מספר בקשה (נקלט אוטומטית)"><button class="btn ghost" id="log" style="flex:0 0 auto">שמור ביומן</button></div></div>
     </section>
 
@@ -252,6 +248,17 @@ const HTML=`
       <div class="seg" id="jfilter" style="margin:0 0 12px"><button data-f="all">הכול</button><button data-f="star">⭐ במעקב</button></div>
       <div class="card" id="journal"></div>
     </section>
+
+    <section class="page" id="p4">
+      <div class="card"><h3>תצוגה</h3>
+        <label class="switch"><input type="checkbox" id="darkToggle"> מצב לילה (כהה)</label></div>
+      <div class="card"><h3>מילוי אוטומטי</h3>
+        <label class="switch"><input type="checkbox" id="autoNext"> מעבר אוטומטי לשלב הבא</label>
+        <label class="switch"><input type="checkbox" id="autoConsent"> סימון אוטומטי של ההסכמות</label>
+        <label class="switch"><input type="checkbox" id="autoSiri"> בדיקת מיקום בפועל ברקע</label>
+        <label class="switch"><input type="checkbox" id="autoSubmit"> שליחה אוטומטית של הטופס המוכן (ברירת מחדל: כבוי)</label>
+        <div class="hint">כשכבוי, התוסף עוצר לפני "שליחה" ואתה שולח. כשדלוק, הוא שולח לבד, ואם נדרש קוד הוא יקפוץ.</div></div>
+    </section>
   </main>
   <footer id="footer"></footer>
 </div>`;
@@ -269,6 +276,8 @@ function buildUI(){
   root.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
     root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
     root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p));});
+  $('settingsBtn').onclick=()=>{root.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+    root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id==='p4'));};
   initTheme();
   initComplaint();initProfiles();journal();fillCityList();checkVersion();watchRequestId();watchSuccess();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
@@ -321,11 +330,11 @@ function shuffleCopy(){
 /* ---------- מצב כהה ---------- */
 function initTheme(){
   const host=root.host;
-  const apply=t=>{host.setAttribute('data-theme',t);$('theme').textContent=t==='dark'?'☀️':'🌙';};
+  const apply=t=>{host.setAttribute('data-theme',t);if($('darkToggle'))$('darkToggle').checked=(t==='dark');};
   let saved=GM_getValue('theme');
   if(!saved)saved=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
   apply(saved);
-  $('theme').onclick=()=>{const t=host.getAttribute('data-theme')==='dark'?'light':'dark';GM_setValue('theme',t);apply(t);};
+  $('darkToggle').onchange=()=>{const t=$('darkToggle').checked?'dark':'light';GM_setValue('theme',t);apply(t);};
 }
 
 /* ---------- הודעות ---------- */
@@ -364,6 +373,8 @@ function initComplaint(){
   $('autoNext').onchange=()=>GM_setValue('autoNext',$('autoNext').checked);
   $('autoConsent').checked=GM_getValue('autoConsent',true);
   $('autoConsent').onchange=()=>GM_setValue('autoConsent',$('autoConsent').checked);
+  $('autoSubmit').checked=GM_getValue('autoSubmit',false);
+  $('autoSubmit').onchange=()=>GM_setValue('autoSubmit',$('autoSubmit').checked);
   let ft;$('free').oninput=()=>{clearTimeout(ft);ft=setTimeout(applyFree,600);};
   $('ride').onchange=()=>{rideInfo();draft();maybeSiri();};
   $('text').oninput=()=>{edited=true;$('edited').hidden=false;count();};
@@ -781,6 +792,10 @@ async function fillForm(){
     if(GM_getValue('autoNext',true)&&step()===1&&!todo.some(t=>/קו|תחנה|רשימת/.test(t))){
       await wait(500);clickButton('לשלב הבא');
       if(await waitFor(()=>step()>=2,8000)){await wait(1000);closeTour();applyPersonal([]);}
+    }
+    if(GM_getValue('autoSubmit',false)&&step()>=2&&!todo.length){
+      await wait(600);closeTour();
+      if(clickButton('שליחה')){status('good','שולח את הטופס... אם יקפוץ קוד, תזין אותו.');return;}
     }
     status(todo.length?'info':'good',
       (todo.length?mc('filledTodo'):mc('filledOk'))+mc('nextSteps'),todo);
