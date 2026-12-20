@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      4.8
+// @version      4.9
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -29,7 +29,7 @@ function saveCities(data){
   if(!Array.isArray(data)||data.length<100||!data[0]?.city_code)return;
   const list=data.map(c=>[String(c.city_code),String(c.city_name_he).trim()]).sort((a,b)=>a[1].localeCompare(b[1],'he'));
   const old=GM_getValue('cities');
-  if(!old||old.length!==list.length){GM_setValue('cities',list);log('נשמרה רשימת יישובים:',list.length);}
+  if(!old||JSON.stringify(old)!==JSON.stringify(list)){GM_setValue('cities',list);log('נשמרה/עודכנה רשימת יישובים:',list.length);}
   CITIES=list;fillCityList();
 }
 (function hookCityList(){
@@ -110,6 +110,10 @@ textarea{resize:vertical;min-height:110px}
 #stopWarn .box>div{color:#b91c1c;font-size:13px;font-weight:600;margin-bottom:6px}
 #stopWarn .box p{margin:4px 0 6px;font-size:12.5px;color:#475569}
 #stopWarn .more{background:none;border:none;color:#0f766e;font-weight:600;cursor:pointer;padding:4px 0;font-size:12.5px}
+#dateWarn .box{background:#fffbeb;border:1.5px solid #fde68a;border-radius:12px;padding:10px;margin:2px 0 10px}
+#dateWarn .box>div{color:#b45309;font-size:13px;font-weight:600;margin-bottom:6px}
+#dateWarn .box p{margin:4px 0 6px;font-size:12.5px;color:#475569}
+#dateWarn .more{background:none;border:none;color:#b45309;font-weight:600;cursor:pointer;padding:4px 0;font-size:12.5px}
 #party{position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,.55);display:grid;place-items:center;direction:rtl;animation:fade .25s}
 #party[hidden]{display:none}
 #info{position:fixed;inset:0;z-index:2147483647;background:rgba(2,6,23,.55);display:grid;place-items:center;direction:rtl;animation:fade .25s;padding:16px}
@@ -186,6 +190,8 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 :host([data-theme="dark"]) #status .todo span{background:rgba(255,255,255,.12)}
 :host([data-theme="dark"]) #stopWarn .box{background:#2a0e0e;border-color:#7f1d1d}
 :host([data-theme="dark"]) #stopWarn .box p{color:#cbd5e1}
+:host([data-theme="dark"]) #dateWarn .box{background:#2a1a05;border-color:#78541a}
+:host([data-theme="dark"]) #dateWarn .box p{color:#cbd5e1}
 :host([data-theme="dark"]) .warn{background:#422006;color:#fde68a}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
 .stat{background:#fff;border-radius:12px;padding:12px;text-align:center;box-shadow:0 1px 3px rgba(15,23,42,.08)}
@@ -243,6 +249,7 @@ const HTML=`
         <div class="grid"><label>מספר קו<input id="line" inputmode="numeric" placeholder="למשל 36"></label><label>מספר תחנה<input id="stopq" inputmode="numeric" placeholder="5 ספרות"></label></div>
         <div id="stopWarn"></div>
         <label>תאריך<input id="date" type="date"></label>
+        <div id="dateWarn"></div>
         <label>השעה שאני יודע<div class="seg" id="mode"><button data-m="event">שעת האירוע בתחנה</button><button data-m="dep">שעת יציאה מהמוצא</button></div></label>
         <label id="timeLbl">שעת האירוע<input id="time" type="time"></label>
         <button class="btn soft" id="sched" style="width:100%">🗓 חפש שוב בלוח הזמנים</button>
@@ -392,7 +399,16 @@ const TYPES={
   'הקדמה':   {code:'2',text:'הקדמה/ איחור',   phrase:'האוטובוס הקדים.'},
   'עומס':    {code:'4',text:'עומס נוסעים',    phrase:'האוטובוס היה עמוס ולא ניתן היה לעלות.'},
 };
-let curType='לא הגיע', rides=[], mode=GM_getValue('mode','event'), style=GM_getValue('style','short'), edited=false;
+let curType='לא הגיע', rides=[], mode=GM_getValue('mode','event'), style=GM_getValue('style','short'), edited=false, dateAck=false;
+// האם האירוע מלפני יותר משלושה חודשים
+function dateStale(v){v=v||($('date')&&$('date').value);if(!v)return false;const d=new Date(v+'T00:00:00');if(isNaN(d))return false;const c=new Date();c.setHours(0,0,0,0);c.setMonth(c.getMonth()-3);return d<c;}
+function checkDate(){if(!root)return;const box=$('dateWarn');if(!box)return;
+  if(!dateStale()||dateAck){box.replaceChildren();return;}
+  const w=document.createElement('div');w.className='box';
+  w.innerHTML='<div>⏳ האירוע מלפני יותר משלושה חודשים</div><p>משרד התחבורה בדרך כלל לא מטפל בתלונות על אירועים מלפני יותר משלושה חודשים. אפשר להגיש בכל זאת — ההחלטה שלך.</p>';
+  const b=document.createElement('button');b.className='more';b.textContent='הבנתי, להגיש בכל זאת';
+  b.onclick=()=>{dateAck=true;box.replaceChildren();};
+  w.appendChild(b);box.replaceChildren(w);}
 const ride=()=>rides[$('ride').value];
 function initComplaint(){
   $('types').replaceChildren(...Object.keys(TYPES).map(k=>{const b=document.createElement('button');b.className='chip'+(k===curType?' on':'');b.textContent=k;
@@ -402,7 +418,8 @@ function initComplaint(){
   root.querySelectorAll('#style button').forEach(b=>b.onclick=()=>{style=b.dataset.s;GM_setValue('style',style);renderStyle();edited=false;draft();});
   for(const id of ['line','stopq','date','time'])$(id).onchange=()=>{clearRides();autoSchedule();};
   for(const id of ['line','stopq'])$(id).oninput=()=>{autoSchedule();autoValidate();};
-  $('date').addEventListener('change',autoValidate);
+  $('date').addEventListener('change',()=>{dateAck=false;checkDate();autoValidate();});
+  checkDate();
   $('autoSiri').checked=GM_getValue('autoSiri',true);
   $('autoSiri').onchange=()=>{GM_setValue('autoSiri',$('autoSiri').checked);if($('autoSiri').checked)maybeSiri();};
   $('autoNext').checked=GM_getValue('autoNext',true);
@@ -480,7 +497,8 @@ const ymd=d=>d.toLocaleDateString('en-CA');
 const NUMW={'אחת':1,'אחד':1,'שתיים':2,'שתים':2,'שניים':2,'שתי':2,'שלוש':3,'שלושה':3,'ארבע':4,'ארבעה':4,'חמש':5,'חמישה':5,'שש':6,'שישה':6,'שבע':7,'שבעה':7,'שמונה':8,'תשע':9,'תשעה':9,'עשר':10,'עשרה':10,'אחת עשרה':11,'אחת-עשרה':11,'שתים עשרה':12,'שתים-עשרה':12,'חמש עשרה':15,'עשרים':20,'עשרים וחמש':25,'שלושים':30,'ארבעים':40,'חמישים':50};
 const NUMW_RE=Object.keys(NUMW).sort((a,b)=>b.length-a.length).join('|');
 const MONTHS=['ינואר','פברואר','מרץ','מרס','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
-const MONTH_IDX=m=>{const i=MONTHS.indexOf(m);return i<0?-1:(i>=3?i-1:i);};
+const MONTH_MAP={'ינואר':0,'פברואר':1,'מרץ':2,'מרס':2,'אפריל':3,'מאי':4,'יוני':5,'יולי':6,'אוגוסט':7,'ספטמבר':8,'אוקטובר':9,'נובמבר':10,'דצמבר':11};
+const MONTH_IDX=m=>MONTH_MAP[m]??-1;
 function parseFree(txt){
   let t=' '+String(txt).replace(/[״"]/g,'"').replace(/[׳']/g,"'").replace(/[–—]/g,'-').replace(/\s+/g,' ')+' ';
   const out={}, now=new Date();
@@ -554,7 +572,7 @@ function applyFree(){
   const p=parseFree(txt);freeInfo=p;
   if(p.line)$('line').value=p.line;
   if(p.stop)$('stopq').value=p.stop;
-  if(p.date)$('date').value=p.date;
+  if(p.date){$('date').value=p.date;dateAck=false;checkDate();}
   if(p.time)$('time').value=p.time;
   if(p.mode)setMode(p.mode);
   if(p.type)setType(p.type);
@@ -830,6 +848,9 @@ async function fillForm(){
       if(await waitFor(()=>step()>=2,8000)){await wait(1000);closeTour();applyPersonal([]);}
     }
     if(GM_getValue('autoSubmit',false)&&step()>=2&&!todo.length){
+      if(dateStale()&&!dateAck){
+        status('info','האירוע מלפני יותר משלושה חודשים — המשרד כנראה לא יטפל בו. הטופס מוכן; בדוק ולחץ "שליחה" בעצמך אם תרצה להגיש בכל זאת.');return;
+      }
       await wait(600);closeTour();
       if(clickButton('שליחה')){status('good','שולח את הטופס... אם יקפוץ קוד, תזין אותו.');return;}
     }
