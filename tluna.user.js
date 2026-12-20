@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      3.9
+// @version      4.0
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -843,12 +843,15 @@ function watchSteps(){if(watching)return;watching=true;let last=step();
 
 /* שימוש חוזר באימות הטלפון: שומרים מזהה אימות אמיתי שהמשתמש הנפיק,
    ומנסים אותו בתלונה הבאה. השרת מחליט אם הוא עדיין בתוקף. */
-const VERIFY_MAX_AGE=30*24*3600*1000;   // 30 יום (השרת מחליט אם עדיין בתוקף; אם לא, נופלים חזרה לקוד)
+const VERIFY_MAX_AGE=730*24*3600*1000;   // שנתיים (השרת מחליט אם עדיין בתוקף; אם לא, נופלים חזרה לקוד). verifyLog לומד את החלון האמיתי
 try{unsafeWindow.__tlunaVerify=()=>{const v=GM_getValue('verify');return v?{phone3:String(v.phone).slice(-3),ageMin:Math.round((Date.now()-v.at)/60000),expired:Date.now()-v.at>VERIFY_MAX_AGE}:null;};}catch(e){}
+try{unsafeWindow.__tlunaVerifyLog=()=>GM_getValue('verifyLog',[]);}catch(e){}
+let injectedVid=null,injectedAgeH=null,freshVerify=false;
 function captureVerification(){
   const ph=store()?.personalDetails?.clientPhone;if(!ph)return;
   const digits=String(ph.value||'').replace(/\D/g,'');
   if(digits&&ph.verificationId&&/^[0-9a-f-]{36}$/.test(ph.verificationId)){
+    if(injectedVid&&ph.verificationId!==injectedVid)freshVerify=true;   // הונפק מזהה חדש => נדרש קוד
     const cur=GM_getValue('verify');
     if(!cur||cur.vid!==ph.verificationId)GM_setValue('verify',{phone:digits,vid:ph.verificationId,at:Date.now()});
   }
@@ -858,7 +861,8 @@ function reuseVerification(ph,digits){
   if(!v||v.phone!==digits||Date.now()-v.at>VERIFY_MAX_AGE)return false;
   try{ if('setVerificationId'in ph)ph.setVerificationId(v.vid);else ph.verificationId=v.vid;
        if('setNoVerified'in ph)ph.setNoVerified(false);else ph.noVerified=false;
-       log('ניסיון שימוש חוזר באימות טלפון מלפני',Math.round((Date.now()-v.at)/60000),'דקות');return true;
+       injectedVid=v.vid;injectedAgeH=Math.round((Date.now()-v.at)/36e5*10)/10;freshVerify=false;
+       log('ניסיון שימוש חוזר באימות טלפון בן',injectedAgeH,'שעות');return true;
   }catch(e){log('reuseVerification',e);return false;}
 }
 
@@ -946,6 +950,10 @@ function watchSuccess(){let handled=false;
     const base=lastComplaint||{type:curType,date:$('date')?.value.split('-').reverse().join('/'),time:$('time')?.value,line:$('line')?.value.trim(),stop:$('stopq')?.value.trim(),operator:'',dep:'',delay:0,text:''};
     log.push({...base,ref,saved:new Date().toISOString()});
     GM_setValue('log',log);journal();if($('ref'))$('ref').value=ref;
+    if(injectedAgeH!=null){const vl=GM_getValue('verifyLog',[]);
+      vl.push({ageHours:injectedAgeH,result:freshVerify?'code':'reused',date:new Date().toISOString().slice(0,10)});
+      GM_setValue('verifyLog',vl);log('תוקף מזהה: בגיל',injectedAgeH,'שעות ->',freshVerify?'נדרש קוד':'התקבל בלי קוד');}
+    injectedVid=null;injectedAgeH=null;freshVerify=false;
     status('good',`${mc('saved')} · בקשה ${ref} · תלונה מספר ${log.length}`);
     celebrate(log.length);lastComplaint=null;
   },1500);}
