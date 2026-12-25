@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      5.2
+// @version      5.3
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -115,6 +115,12 @@ textarea{resize:vertical;min-height:110px}
 .evverdict{margin-top:8px;border-radius:9px;padding:7px 10px;font-size:12.5px;font-weight:600}
 .evverdict.ok{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
 .evverdict.warn{background:#fffbeb;color:#b45309;border:1px solid #fde68a}
+.res{border-top:1px solid #e2e8f0;padding:8px 0;font-size:13px;white-space:pre-wrap}
+.res small{display:block;color:#64748b;font-size:12px}
+.trk{display:flex;gap:6px;align-items:center;margin-top:6px}
+.trk input{margin:0;padding:6px 9px;font-size:13px}
+.trk button{flex:0 0 auto;padding:7px 10px;font-size:12.5px}
+:host([data-theme="dark"]) .res{border-color:#243344}
 #stopWarn .box{background:#fef2f2;border:1.5px solid #fecaca;border-radius:12px;padding:10px;margin:-2px 0 10px}
 #stopWarn .box>div{color:#b91c1c;font-size:13px;font-weight:600;margin-bottom:6px}
 #stopWarn .box p{margin:4px 0 6px;font-size:12.5px;color:#475569}
@@ -163,6 +169,8 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 .entry .ask{font-size:12.5px;color:#b91c1c;margin-top:6px}
 .entry .ask button{font-size:12.5px;opacity:1;border:1px solid #fecaca;background:#fff;margin-right:6px;padding:2px 10px}
 .entry small{color:#64748b}
+#restoreAsk .ask{font-size:13px;margin-top:10px}
+#restoreAsk .ask button{font-size:13px;border:1px solid #99f6e4;background:#fff;color:#0f766e;border-radius:8px;margin-right:6px;padding:4px 12px;cursor:pointer}
 .warn{background:#fef3c7;color:#92400e;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:13px}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:s 0.8s linear infinite;vertical-align:-2px;margin-left:6px}
 @keyframes s{to{transform:rotate(360deg)}}
@@ -233,7 +241,9 @@ const HTML=`
       <li>בודק אם האוטובוס נצפה ליד התחנה בפועל, לשעה מדויקת ומספר רכב.</li>
       <li>מזהה את המסלול לפי מספר התחנה ובוחר קו ותחנה בטופס.</li>
       <li>ממלא פרטים אישיים מפרופיל שמור, מסמן הסכמות, ושומר אימות טלפון לשימוש חוזר.</li>
-      <li>שומר יומן של כל הפניות, עם סטטיסטיקה ומעקב.</li>
+      <li>שומר יומן של כל הפניות, עם סטטיסטיקה, שכפול פנייה ומעקב.</li>
+      <li>בודק מול משרד התחבורה מה מצב הפניות שלך.</li>
+      <li>מגבה את הכול לקובץ ומשחזר במחשב אחר.</li>
     </ul>
     <div class="ipriv">
       <b>פרטיות</b><br>
@@ -273,6 +283,8 @@ const HTML=`
       <div class="card"><h3>תוכן הפנייה <span id="cnt"></span></h3>
         <div class="seg" id="style" style="margin:0 0 8px"><button data-s="short">קצר</button><button data-s="long">מפורט</button><button data-s="mine">הטקסט שלי</button></div>
         <textarea id="text"></textarea>
+        <label class="switch" style="margin:8px 0 0"><input type="checkbox" id="evidence"> צירוף ראיית מיקום לנוסח</label>
+        <div class="hint" id="evHint" style="margin:0 0 4px"></div>
         <div class="hint" id="edited" hidden>ערכת את הנוסח ידנית. <a href="#" id="redraft">נסח מחדש</a></div></div>
       <button class="btn primary" id="fill">מלא את הטופס</button>
       <div class="card" style="margin-top:12px"><h3>אחרי השליחה</h3>
@@ -299,6 +311,10 @@ const HTML=`
     <section class="page" id="p3">
       <div class="card"><div class="row"><h3 style="margin:0">פניות שנשלחו</h3><button class="btn ghost" id="export" style="flex:0 0 auto">ייצוא CSV</button></div></div>
       <div id="stats"></div>
+      <div class="card"><h3>מצב הפניות במשרד התחבורה</h3>
+        <button class="btn soft" id="statusAll" style="width:100%">📬 בדיקת מצב כל הפניות שלי</button>
+        <div class="hint" style="margin:8px 0 0">הבדיקה נעשית בטופס הרשמי, לפי תעודת הזהות והטלפון שבפרופיל. לפנייה אחת: לחיצה על 📬 ליד הפנייה ביומן.</div>
+        <div id="statusRes"></div></div>
       <div class="seg" id="jfilter" style="margin:0 0 12px"><button data-f="all">הכול</button><button data-f="star">⭐ במעקב</button></div>
       <div class="card" id="journal"></div>
     </section>
@@ -313,6 +329,11 @@ const HTML=`
         <div class="hint" style="margin:-4px 0 8px">משווה את המתוכנן (לוח הזמנים) מול מה שקרה בפועל (מיקומי ה-GPS), ברקע, ברגע שיש קו, תחנה, תאריך ושעה.</div>
         <label class="switch"><input type="checkbox" id="autoSubmit"> שליחת הטופס המלא</label>
         <div class="hint">כבוי: התוסף עוצר לפני השליחה, ואתה שולח. דלוק: הוא שולח לבד, ואם צריך קוד הוא יקפוץ.</div></div>
+      <div class="card"><h3>גיבוי ושחזור</h3>
+        <div class="row"><button class="btn soft" id="backup">⬇ גיבוי לקובץ</button><button class="btn ghost" id="restore">⬆ שחזור מקובץ</button></div>
+        <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+        <div id="restoreAsk"></div>
+        <div class="hint" style="margin:8px 0 0">כולל פרופילים, יומן והגדרות. הקובץ מכיל תעודת זהות וטלפון ואינו מוצפן, אז כדאי למחוק אותו אחרי השחזור.</div></div>
       <button class="btn primary" id="saveSettings" style="width:100%">שמור הגדרות</button>
     </section>
   </main>
@@ -320,6 +341,9 @@ const HTML=`
 </div>`;
 
 let root,$;
+function showPage(id){
+  root.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.p===id));
+  root.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===id));}
 function buildUI(){
   const host=document.createElement('div');
   root=host.attachShadow({mode:'open'});
@@ -346,7 +370,7 @@ function buildUI(){
   const showInfo=v=>$('info').hidden=!v;
   $('infoBtn').onclick=()=>showInfo(true);$('iclose').onclick=()=>showInfo(false);$('iok').onclick=()=>showInfo(false);
   initTheme();
-  initComplaint();initProfiles();journal();fillCityList();watchRequestId();watchSuccess();shuffleCopy();
+  initComplaint();initProfiles();initBackup();initStatus();journal();fillCityList();watchRequestId();watchSuccess();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
 
@@ -451,6 +475,12 @@ function initComplaint(){
   $('autoSubmit').checked=GM_getValue('autoSubmit',false);
   $('autoSubmit').onchange=()=>GM_setValue('autoSubmit',$('autoSubmit').checked);
   let ft;$('free').oninput=()=>{clearTimeout(ft);ft=setTimeout(applyFree,600);};
+  $('evidence').checked=GM_getValue('evidence',false);
+  $('evidence').onchange=()=>{GM_setValue('evidence',$('evidence').checked);
+    if(edited){                                   // נוסח שנערך ידנית: מוסיפים או מורידים רק את שורת הראיה
+      let t=$('text').value;if(lastEvidence)t=t.replace('\n'+lastEvidence,'');
+      $('text').value=withEvidence(t);count();
+    }else draft();};
   $('ride').onchange=()=>{rideInfo();draft();maybeSiri();};
   $('text').oninput=()=>{edited=true;$('edited').hidden=false;count();};
   $('redraft').onclick=e=>{e.preventDefault();edited=false;draft();};
@@ -490,7 +520,7 @@ function rideInfo(){const box=$('rideInfo');if(!box)return;box.replaceChildren()
   // בפועל — ממיקומי ה-GPS
   let rt,muted=false;
   if(r.checking)rt='בודק מול נתוני המיקום...';
-  else if(r.siri?.vehicle)rt=`נצפה ליד התחנה ב-${r.siri.near} · רכב ${r.siri.vehicle} (${r.siri.dist} מ')`;
+  else if(r.siri?.vehicle)rt=`נצפה ${r.siri.far?'באזור התחנה':'ליד התחנה'} ב-${r.siri.near} · רכב ${r.siri.vehicle} (${r.siri.dist} מ')`;
   else if(r.siri?.none)rt='לא נצפה ליד התחנה בנתוני המיקום';
   else if(r.siri?.nodata)rt='אין נתוני מיקום לשעה זו';
   else{rt='טרם נבדק — לחץ "בדיקת האירוע"';muted=true;}
@@ -503,9 +533,11 @@ function verdict(r){
   if(!r||r.checking)return null;const s=r.siri;if(!s)return null;
   if(curType==='לא הגיע'){
     if(s.none)return{cls:'ok',text:'✓ מתאים ל"לא הגיע": האוטובוס לא נצפה ליד התחנה.'};
+    if(s.vehicle&&s.far)return{cls:'warn',text:`⚠ האוטובוס נצפה באזור ב-${s.near}, אבל לא ממש בתחנה (${s.dist} מ'). אולי מתאים יותר "לא עצר".`};
     if(s.vehicle)return{cls:'warn',text:`⚠ שים לב: האוטובוס כן נצפה ליד התחנה ב-${s.near} — ייתכן שכן הגיע.`};
     return null;}
   if(curType==='לא עצר'){
+    if(s.vehicle&&s.far)return{cls:'ok',text:`✓ מתאים ל"לא עצר": האוטובוס נצפה באזור ב-${s.near}, במרחק ${s.dist} מ' מהתחנה.`};
     if(s.vehicle)return{cls:'ok',text:`✓ מתאים ל"לא עצר": האוטובוס נצפה חולף ליד התחנה ב-${s.near}.`};
     if(s.none)return{cls:'warn',text:'⚠ האוטובוס לא נצפה ליד התחנה בנתונים — קשה לבסס "לא עצר".'};
     return null;}
@@ -518,12 +550,26 @@ function verdict(r){
 function draft(){
   if(edited)return count();
   const r=ride(), v=values(), ph=TYPES[curType].phrase;
-  if(style==='mine'){$('text').value=clean($('free').value.trim())||ph;$('edited').hidden=true;return count();}
+  if(style==='mine'){$('text').value=withEvidence(clean($('free').value.trim())||ph);$('edited').hidden=true;return count();}
   const late=timingPhrase(r)||ph;
-  if(style==='short'){$('text').value=late;$('edited').hidden=true;return count();}
+  if(style==='short'){$('text').value=withEvidence(late);$('edited').hidden=true;return count();}
   let t=`בתאריך ${v.date}${v.time?` בשעה ${v.time}`:''}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
-  t+=`\nאבקש לטפל בנושא.`;
+  t=withEvidence(t,`\nאבקש לטפל בנושא.`)+`\nאבקש לטפל בנושא.`;
   $('text').value=t;$('edited').hidden=true;count();}
+/* ראיית מיקום: משפט אחד, ורק כשהנתונים באמת תומכים בסוג התלונה */
+let lastEvidence='';
+function evidenceText(r){const s=r?.siri;if(!s||r.checking)return '';
+  if(curType==='לא הגיע')return s.none?'לפי נתוני המיקום (Open Bus), הנסיעה לא נצפתה בסביבת התחנה.':'';
+  if(!s.vehicle)return '';
+  const diff=Math.round((s.at-r.arr)/60000);
+  if((curType==='איחור'&&diff<=0)||(curType==='הקדמה'&&diff>=0))return '';
+  return `לפי נתוני המיקום (Open Bus), רכב ${s.vehicle} נצפה ${s.far?'בסביבת':'ליד'} התחנה בשעה ${s.near}.`;}
+function withEvidence(t,tail=''){lastEvidence='';const h=$('evHint');h.textContent='';
+  if(!$('evidence').checked)return t;
+  const r=ride(), e=evidenceText(r);
+  if(!e){h.textContent=r?.checking?'בודק מיקום, הראיה תתווסף כשהבדיקה תסתיים.':r?.siri?'אין בנתוני המיקום ראיה שתומכת בתלונה הזו, ולכן לא צורף כלום.':'הראיה תתווסף אחרי בדיקת האירוע.';return t;}
+  if((t+'\n'+e+tail).length>400){h.textContent='הנוסח ארוך מדי, אין מקום לראיה.';return t;}
+  lastEvidence=e;return t+'\n'+e;}
 /* איחור/הקדמה: שעה מתוכננת מול שעה בפועל */
 function timingPhrase(r){
   if(curType!=='איחור'&&curType!=='הקדמה')return '';
@@ -769,6 +815,7 @@ async function runEventCheck(){
   r.siri=null;r.checking=false;
   await siriCheck(false);
 }
+const NEAR_M=120;                                  // עד כאן "ליד התחנה"; מעבר לזה (עד 400 מ') "באזור"
 async function siriCheck(quiet){
   const r=ride();
   if(!r)return status('err','קודם בוחרים נסיעה מלוח הזמנים');
@@ -783,10 +830,10 @@ async function siriCheck(quiet){
     if(!pts.length)r.siri={nodata:true};
     else if(!mine.length)r.siri={none:true};
     else{const best=mine.map(p=>({p,dist:meters(r,p)})).sort((a,b)=>a.dist-b.dist)[0];
-      const at=new Date(best.p.recorded_at_time);r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(at),at,dist:best.dist};}
+      const at=new Date(best.p.recorded_at_time);r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(at),at,dist:best.dist,far:best.dist>NEAR_M};}
     r.checking=false;rideInfo();draft();
-    if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?mc('siriFound',{t:r.siri.near}):r.siri.none?mc('siriNone'):mc('siriNoData'));
-  }catch{r.checking=false;rideInfo();if(!quiet)status('err',mc('obDown'));}
+    if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?(r.siri.far?`הרכב נצפה באזור התחנה ב-${r.siri.near}, במרחק ${r.siri.dist} מ'.`:mc('siriFound',{t:r.siri.near})):r.siri.none?mc('siriNone'):mc('siriNoData'));
+  }catch{r.checking=false;rideInfo();draft();if(!quiet)status('err',mc('obDown'));}
 }
 
 /* ============================================================
@@ -862,7 +909,11 @@ async function fillForm(){
   if(filling)return;filling=true;const todo=[];$('picker').replaceChildren();
   const tour=setInterval(closeTour,1000);
   try{
-    const v=values(), r=ride();
+    if(statusMode||(step()===0&&store()?.serviceLogin?.isStoreLoaded&&!document.querySelector('input[name^="requestedOption_"]')))
+      throw new Error('הטופס פתוח על בירור מצב פנייה. רענן את הדף כדי להגיש פנייה חדשה');
+    const r=ride();
+    if($('evidence').checked&&r?.checking){status('info','מחכה לבדיקת המיקום...');await waitFor(()=>!r.checking,15000);}
+    const v=values();
     if(!v.line||!v.date||!v.time)throw new Error('חסרים קו, תאריך או שעה');
     if(v.text.length>400)throw new Error('תוכן הפנייה ארוך מ-400 תווים');
     if(cur.idnum&&!validID(cur.idnum))throw new Error('תעודת הזהות בפרופיל לא תקינה');
@@ -926,33 +977,38 @@ async function fillForm(){
 /* זיהוי המסלול לפי מספר התחנה: אילו מסלולים של הקו עוצרים בה (Open Bus),
    ואם אין נתונים - בדיקה ישירה מול רשימות התחנות של הטופס */
 async function autoLine(lines,stopCode,line,date){
-  const eq=(a,b)=>String(a)===String(b), tried=new Set();
+  const eq=(a,b)=>String(a)===String(b), tried=new Set(), end=Date.now()+30000;   // 30 שניות לכל היותר, ואז בחירה מרשימה
+  const left=()=>Math.min(12000,end-Date.now());
+  const giveUp=()=>{setOpt(store().requestDetails.linesList1,'','');return false;};
   status('info','מזהה את המסלול לפי מספר התחנה...');
   try{
-    const ls=await lineStops(line,date);
+    const ls=await Promise.race([lineStops(line,date),wait(15000)]);   // לא נתקעים על Open Bus איטי
     if(ls){
       const cands=ls.routes.filter(r=>r.stops.some(x=>x.code===String(stopCode)));
       for(const r of cands){
         const o=lines.find(o=>eq(o.officeLineId,r.mkt)&&eq(o.direction,r.dir)&&eq(o.lineAlternative,r.alt))
              ||lines.find(o=>eq(o.officeLineId,r.mkt)&&eq(o.direction,r.dir));
         if(!o||tried.has(o))continue;tried.add(o);
-        if(await pickLine(o,stopCode))return true;
+        const ok=await pickLine(o,stopCode,left());if(ok)return true;
+        if(ok===null)return giveUp();
       }
     }
   }catch(e){log('autoLine/OpenBus',e);}
   status('info','בודק את המסלולים אחד אחד מול הטופס...');
   for(const o of lines){if(tried.has(o))continue;tried.add(o);
-    if(tried.size>20)break;
-    if(await pickLine(o,stopCode))return true;}
-  const rd=store().requestDetails;setOpt(rd.linesList1,'','');
-  return false;
+    if(tried.size>20||left()<=0)break;
+    const ok=await pickLine(o,stopCode,left());if(ok)return true;
+    if(ok===null)break;}
+  return giveUp();
 }
-async function pickLine(o,stopCode){
+/* מחזיר true = נבחר, false = התחנה לא במסלול, null = השרת לא ענה בזמן */
+async function pickLine(o,stopCode,maxMs=12000){
   const rd=store().requestDetails, prev=rd.optionsStationEvent;
   setOpt(rd.linesList1,o.dataCode,o.dataText);log('קו:',o.dataText);
   if(!stopCode)return false;
-  const st=await waitFor(()=>rd.optionsStationEvent!==prev&&rd.optionsStationEvent?.length&&rd.optionsStationEvent,12000,250);
-  const hit=st&&st.find(x=>Number(x.stationId??x.dataCode)===stopCode);
+  const st=await waitFor(()=>rd.optionsStationEvent!==prev&&rd.optionsStationEvent?.length&&rd.optionsStationEvent,Math.max(maxMs,1000),250);
+  if(!st)return null;
+  const hit=st.find(x=>Number(x.stationId??x.dataCode)===stopCode);
   if(hit){setOpt(rd.stationEvent,hit.dataCode,hit.dataText);log('תחנה:',hit.dataText);return true;}
   return false;
 }
@@ -978,9 +1034,9 @@ function applyPersonal(todo=[]){
   if(cur.idnum&&validID(cur.idnum))set('clientID',cur.idnum.padStart(9,'0'));
   set('clientEmail',cur.email);set('clientValidationEmail',cur.email);
   if(cur.phone&&pd.clientPhone&&!pd.clientPhone.value){const digits=cur.phone.replace(/\D/g,'');pd.clientPhone.value=digits;reuseVerification(pd.clientPhone,digits);}
-  if(cur.gender&&!pd.clientGender.dataCode)setOpt(pd.clientGender,cur.gender,cur.gender==='1'?'זכר':'נקבה');
+  if(cur.gender&&pd.clientGender&&!pd.clientGender.dataCode)setOpt(pd.clientGender,cur.gender,cur.gender==='1'?'זכר':'נקבה');
   const cc=cityCode(cur.city);
-  if(cc&&!pd.clientCity.dataCode)setOpt(pd.clientCity,cc,cur.city.trim());
+  if(cc&&pd.clientCity&&!pd.clientCity.dataCode)setOpt(pd.clientCity,cc,cur.city.trim());
   if(GM_getValue('autoConsent',true)){
     if('clientContact2'in pd&&!pd.clientContact2)pd.clientContact2=true;   // הסכמה לרישום (חובה)
     if('clientContact'in pd&&!pd.clientContact)pd.clientContact=true;      // הסכמה לדיוור
@@ -1084,15 +1140,138 @@ function journal(){const log=GM_getValue('log',[]);
       const n=document.createElement('button');n.textContent='ביטול';
       y.onclick=()=>{const l=GM_getValue('log',[]);l.splice(i,1);GM_setValue('log',l);journal();status('good','נמחק מהיומן');};
       n.onclick=()=>ask.remove();ask.append(y,n);body.append(ask);};
-    acts.append(st,del);e.append(body,acts);j.append(e);});}
+    const dup=document.createElement('button');dup.textContent='⧉';dup.title='פנייה חדשה כמו זו';dup.onclick=()=>duplicate(x);
+    const chk=document.createElement('button');chk.textContent='📬';chk.title='בדיקת מצב הפנייה';
+    chk.onclick=()=>{const open=body.querySelector('.trk');if(open)return open.remove();
+      const t=document.createElement('div');t.className='trk';
+      const inp=document.createElement('input');inp.placeholder='מזהה פנייה מהמייל או מהמסרון';inp.maxLength=25;inp.value=x.track||'';
+      const go=document.createElement('button');go.className='btn soft';go.textContent='בדיקה';
+      go.onclick=()=>{const id=inp.value.trim();if(!id)return status('err','צריך את מזהה הפנייה שהגיע ממשרד התחבורה. בלי מזהה אפשר לבדוק את כל הפניות יחד.');
+        const l=GM_getValue('log',[]);if(l[i]){l[i].track=id;GM_setValue('log',l);}
+        checkStatus(id);};
+      t.append(inp,go);body.append(t);inp.focus();};
+    if(x.status){const s=document.createElement('small');s.style.display='block';s.textContent=`📬 ${x.status}${x.statusAt?` (נבדק ${new Date(x.statusAt).toLocaleDateString('he-IL')})`:''}`;body.append(s);}
+    acts.append(dup,chk,st,del);e.append(body,acts);j.append(e);});}
+/* פנייה חדשה עם אותם קו, תחנה וסוג. התאריך היום, ואת השעה ממלאים */
+function duplicate(x){
+  $('free').value='';$('parsed').textContent='';freeInfo={};edited=false;dateAck=false;
+  $('line').value=x.line||'';$('stopq').value=x.stop||'';
+  $('date').value=ymd(new Date());$('time').value='';
+  setMode('event');if(TYPES[x.type])setType(x.type);
+  clearRides();checkDate();autoValidate();showPage('p1');
+  status('info','הקו, התחנה וסוג האירוע הועתקו. נשאר למלא תאריך ושעה.');$('time').focus();
+}
+
+/* ============================================================
+   7. בירור מצב פנייה, דרך המסלול הרשמי בטופס עצמו
+   ============================================================ */
+let statusMode=false;
+const statusRows=()=>[...(store()?.statusExistingContact?.contactTableList?.array||[])]
+  .map(x=>({id:String(x.tableContactID||'').trim(),date:String(x.referralDate||'').trim(),text:String(x.tableContactText||'').trim()})).filter(x=>x.id||x.text);
+function initStatus(){
+  $('statusAll').onclick=()=>checkStatus('');
+  const p=GM_getValue('pendingStatus');if(!p)return;      // המשך אחרי טעינה מחדש של הטופס
+  GM_deleteValue('pendingStatus');
+  if(Date.now()-p.at<120000){showPage('p3');checkStatus(p.track||'',true);}
+}
+async function checkStatus(track,resumed){
+  if(filling)return;
+  const phone=(cur.phone||'').replace(/\D/g,'');
+  if(!track&&(!validID(cur.idnum)||!phone)){showPage('p2');return status('err','לבדיקת כל הפניות צריך תעודת זהות תקינה וטלפון בפרופיל');}
+  const opening=()=>step()===0&&store()?.serviceLogin?.isStoreLoaded&&document.querySelector('input[name^="requestedOption_"][value="3"]');
+  if(!resumed&&!opening()){                               // הטופס כבר באמצע משהו: פותחים אותו מחדש
+    if(!statusMode&&step()>0&&!isSuccessPage()&&!confirm('הבדיקה תפתח את הטופס מחדש, ומה שמולא בו ולא נשלח יימחק. להמשיך?'))return;
+    GM_setValue('pendingStatus',{track,at:Date.now()});location.href=location.pathname+'?gbxid=0';return;
+  }
+  filling=true;$('statusRes').replaceChildren();
+  const tour=setInterval(closeTour,1000);
+  try{
+    status('info','פותח את מסך בירור הפניות...');
+    const radio=await waitFor(opening,30000);if(!radio)throw new Error('הטופס לא נטען');
+    statusMode=true;
+    await wait(800);radio.click();await wait(1200);clickButton('למילוי הטופס');
+    const sel='input[name^="desiredOption_"][value="'+(track?2:1)+'"]';
+    const opt=await waitFor(()=>document.querySelector(sel),12000);if(!opt)throw new Error('מסך הבירור לא נפתח');
+    await wait(500);opt.click();await wait(1200);
+    const s=store().statusExistingContact;
+    if(track)s.contactID=track;
+    else{s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');s.statusExistingContactClientPhone.value=phone;}
+    status('info','שואל את משרד התחבורה. אם הטופס מבקש קוד, הזן אותו...');
+    await wait(800);
+    const done=await waitFor(()=>statusRows().length||s.isNoContactsFoundAlertVisible,180000,500);
+    if(!done)throw new Error('לא התקבלה תשובה. אפשר להמשיך ישירות בטופס');
+    const rows=statusRows();
+    if(!rows.length){status('info',track?`לא נמצאה פנייה עם המזהה ${track}. שים לב: זה המזהה שהגיע במייל או במסרון, לא מספר הבקשה.`:'משרד התחבורה לא מצא פניות על תעודת הזהות והטלפון האלה.');return;}
+    const l=GM_getValue('log',[]);let hit=false;
+    for(const e of l){const r=e.track&&rows.find(r=>r.id===e.track);if(r){e.status=r.text;e.statusAt=new Date().toISOString();hit=true;}}
+    if(hit){GM_setValue('log',l);journal();}
+    rows.forEach(r=>{const d=document.createElement('div');d.className='res';d.textContent=r.text||'(בלי פירוט)';
+      const sm=document.createElement('small');sm.textContent=[r.id&&'מזהה '+r.id,r.date].filter(Boolean).join(' · ');d.prepend(sm);$('statusRes').append(d);});
+    showPage('p3');status('good',rows.length===1?'נמצאה פנייה אחת. הפירוט ביומן.':`נמצאו ${rows.length} פניות. הפירוט ביומן.`);
+  }catch(e){status('err','הבדיקה נעצרה: '+e.message);log(e);}
+  finally{filling=false;clearInterval(tour);}
+}
+
+/* ============================================================
+   8. גיבוי ושחזור (מזהה אימות הטלפון לא נכלל בקובץ)
+   ============================================================ */
+const BOOL_KEYS=['autoNext','autoConsent','autoCheck','autoSubmit','evidence'];
+const ENUM_KEYS={theme:['dark','light'],mode:['event','dep'],style:['short','long','mine']};
+const PROFILE_KEYS=['firstName','lastName','idnum','phone','email','city','gender'];
+const LOG_KEYS=['type','date','time','operator','line','stop','dep','text','ref','saved','track','status','statusAt'];
+function parseBackup(txt){
+  const j=JSON.parse(txt);if(j?.app!=='tluna'||!j.data)throw 0;
+  const pick=(o,keys)=>Object.fromEntries(keys.filter(k=>o[k]!=null).map(k=>[k,String(o[k])]));
+  const objs=a=>Array.isArray(a)?a.filter(x=>x&&typeof x==='object'):[];
+  const settings={};
+  BOOL_KEYS.forEach(k=>{if(typeof j.data[k]==='boolean')settings[k]=j.data[k];});
+  Object.entries(ENUM_KEYS).forEach(([k,ok])=>{if(ok.includes(j.data[k]))settings[k]=j.data[k];});
+  return {profiles:objs(j.data.profiles).map(p=>pick(p,PROFILE_KEYS)),
+    log:objs(j.data.log).map(x=>({...pick(x,LOG_KEYS),delay:Number(x.delay)||0,...(x.star===true?{star:true}:{})})),
+    celebrated:Array.isArray(j.data.celebrated)?j.data.celebrated.filter(Number.isInteger):[],settings};
+}
+function applyBackup(b){                                  // מיזוג: לא מוחק ולא דורס פניות ופרופילים קיימים
+  const pk=p=>p.idnum?p.idnum.padStart(9,'0'):profName(p), ps=GM_getValue('profiles',[]), have=new Set(ps.map(pk));
+  let np=0,nl=0;
+  for(const p of b.profiles)if(!have.has(pk(p))){have.add(pk(p));ps.push(p);np++;}
+  const lk=x=>x.ref?'r'+x.ref:[x.date,x.time,x.line,x.stop,x.type].join('|'), l=GM_getValue('log',[]), seen=new Set(l.map(lk));
+  for(const x of b.log)if(!seen.has(lk(x))){seen.add(lk(x));l.push(x);nl++;}
+  if(nl)l.sort((x,y)=>String(x.saved||'').localeCompare(String(y.saved||'')));
+  GM_setValue('profiles',ps);GM_setValue('log',l);
+  GM_setValue('celebrated',[...new Set([...GM_getValue('celebrated',[]),...b.celebrated])]);
+  Object.entries(b.settings).forEach(([k,v])=>GM_setValue(k,v));
+  BOOL_KEYS.forEach(k=>{if(k in b.settings)$(k).checked=b.settings[k];});
+  if(b.settings.mode)setMode(b.settings.mode);
+  if(b.settings.style){style=b.settings.style;renderStyle();}
+  if(b.settings.theme)initTheme();
+  initProfiles();journal();clearRides();autoSchedule();
+  return {np,nl};
+}
+function initBackup(){
+  $('backup').onclick=()=>{
+    const data={};['profiles','log','celebrated',...BOOL_KEYS,...Object.keys(ENUM_KEYS)].forEach(k=>{const v=GM_getValue(k);if(v!==undefined)data[k]=v;});
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'tluna',v:1,at:new Date().toISOString(),data},null,1)],{type:'application/json'}));
+    a.download=`tluna-backup-${ymd(new Date())}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    status('good',`הגיבוי ירד: ${(data.profiles||[]).length} פרופילים, ${(data.log||[]).length} פניות.`);};
+  $('restore').onclick=()=>$('restoreFile').click();
+  $('restoreFile').onchange=async()=>{
+    const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f)return;
+    let b;try{b=parseBackup(await f.text());}catch{return status('err','זה לא קובץ גיבוי של התוסף');}
+    const box=document.createElement('div');box.className='ask';box.append(`בקובץ: ${b.profiles.length} פרופילים, ${b.log.length} פניות והגדרות. הם יתווספו למה שכבר קיים כאן, וההגדרות יוחלפו. `);
+    const y=document.createElement('button');y.textContent='לשחזר';const n=document.createElement('button');n.textContent='ביטול';
+    y.onclick=()=>{const r=applyBackup(b);$('restoreAsk').replaceChildren();status('good',`השחזור הושלם. נוספו ${r.np} פרופילים ו-${r.nl} פניות${r.np<b.profiles.length||r.nl<b.log.length?'; השאר כבר היו כאן':''}.`);};
+    n.onclick=()=>$('restoreAsk').replaceChildren();
+    box.append(y,n);$('restoreAsk').replaceChildren(box);};
+}
 /* מספר הבקשה שמופיע בראש הטופס ("מספר בקשה: 459735") */
 function readRequestId(){const m=(document.body?.innerText||'').match(/מספר\s*בקשה\s*:?\s*(\d{4,})/);return m?m[1]:'';}
-function watchRequestId(){setInterval(()=>{const id=readRequestId();if(id&&!$('ref').dataset.touched&&$('ref').value!==id)$('ref').value=id;},2000);}
+function watchRequestId(){setInterval(()=>{if(statusMode)return;const id=readRequestId();if(id&&!$('ref').dataset.touched&&$('ref').value!==id)$('ref').value=id;},2000);}
 /* שמירה אוטומטית ביומן ברגע שמגיעים למסך "נשלח בהצלחה" */
 let lastComplaint=null;
 function isSuccessPage(){return /gbxid=success/.test(location.search)||/נשלח(ה)?\s*בהצלחה/.test(document.body?.innerText||'');}
 function watchSuccess(){let handled=false;
   setInterval(()=>{
+    if(statusMode)return;                         // טקסט של תשובה ישנה עלול להיראות כמו "נשלח בהצלחה"
     if(!isSuccessPage()){handled=false;return;}
     if(handled)return;handled=true;
     const ref=readRequestId();if(!ref)return;
@@ -1124,7 +1303,7 @@ function saveLog(){const log=GM_getValue('log',[]);const ref=$('ref').value.trim
   log.push({...values(),ref,saved:new Date().toISOString()});
   GM_setValue('log',log);journal();status('good',`${mc('saved')}${ref?' · בקשה '+ref:''} · תלונה מספר ${log.length}`);
   celebrate(log.length);}
-function exportCSV(){const log=GM_getValue('log',[]);const keys=['date','time','dep','line','stop','operator','type','ref','saved','text'];
+function exportCSV(){const log=GM_getValue('log',[]);const keys=['date','time','dep','line','stop','operator','type','ref','saved','track','status','text'];
   const csv='﻿'+[keys,...log.map(x=>keys.map(k=>x[k]))].map(r=>r.map(c=>`"${String(c??'').replace(/^[=+\-@]/,"'$&").replaceAll('"','""')}"`).join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='complaints.csv';a.click();}
 
